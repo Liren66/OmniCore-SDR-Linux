@@ -11,6 +11,9 @@
 /* Multi-board sync (firmware v2026.11.07.2, sdr_sync.c); no driver, /dev/mem. */
 #define XPAR_OC_SYNC_AXI_0_BASEADDR 0x43C30000U
 #define XPAR_OC_SYNC_AXI_0_HIGHADDR 0x43C3FFFFU
+/* Hardware frequency hopping (firmware v2026.12.02, sdr_hop.c); no driver, /dev/mem. */
+#define XPAR_OC_HOP_ENGINE_AXI_0_BASEADDR 0x43C40000U
+#define XPAR_OC_HOP_ENGINE_AXI_0_HIGHADDR 0x43C4FFFFU
 #define XPAR_AXI_AD9361_BASEADDR 0x79020000U
 #define XPAR_AXI_AD9361_ADC_DMA_BASEADDR 0x7C400000U
 #define XPAR_AXI_AD9361_DAC_DMA_BASEADDR 0x7C420000U

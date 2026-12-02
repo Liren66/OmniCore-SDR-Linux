@@ -7,6 +7,7 @@
  *   CH32H417_IP_0     0x43C10000  IRQ_F2P[15] -> SPI 59  (UHSIF bridge, UIO)
  *   BOARD_CTRL_AXI_0  0x43C20000  -                      (fan/RGB, UIO)
  *   OC_SYNC_AXI_0     0x43C30000  -                      (multi-board sync, omnicored /dev/mem)
+ *   OC_HOP_ENGINE_AXI 0x43C40000  -                      (hardware frequency hopping, omnicored /dev/mem)
  *   axi_ad9361        0x79020000  gps_pps IRQ_F2P[0] -> SPI 29
  *   adc_dma           0x7C400000  IRQ_F2P[13] -> SPI 57
  *   dac_dma           0x7C420000  IRQ_F2P[12] -> SPI 56

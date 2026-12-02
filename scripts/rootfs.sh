@@ -13,7 +13,7 @@ BUILD=$W/build
 
 PACKAGES=(
     systemd systemd-sysv udev dbus kmod iproute2 iputils-ping ifupdown
-    openssh-server sudo nano less procps psmisc ethtool net-tools
+    openssh-server sudo nano less procps psmisc ethtool net-tools iperf3
     dhcpcd-base avahi-daemon libnss-mdns
     libiio0 libiio-utils iiod
     ca-certificates cloud-guest-utils e2fsprogs dosfstools
@@ -97,6 +97,11 @@ mkdir -p "$R/boot"
 # journald keeps logs in RAM (rootfs-overlay journald.conf.d); no persistent journal.
 rm -rf "$R/var/log/journal"
 
+need_resolv=0
+if [ ! -x "$R/usr/bin/iperf3" ] && [ -r /etc/resolv.conf ]; then
+    cp -L /etc/resolv.conf "$R/etc/resolv.conf"
+    need_resolv=1
+fi
 mount_target
 in_target sh -c '
     set -e
@@ -134,9 +139,14 @@ in_target sh -c '
     # needed next to dhcpcd (systemd brings up lo).
     systemctl disable apt-daily.timer apt-daily-upgrade.timer dpkg-db-backup.timer \
         e2scrub_all.timer e2scrub_reap.service networking.service 2>/dev/null || true
+    if ! command -v iperf3 >/dev/null 2>&1; then
+        apt-get update
+        apt-get install -y --no-install-recommends iperf3
+    fi
     apt-get clean
     rm -rf /var/lib/apt/lists/*
 '
 umount_target
+if [ "$need_resolv" = 1 ]; then rm -f "$R/etc/resolv.conf"; fi
 # Host keys are generated per board on first boot.
 rm -f "$R"/etc/ssh/ssh_host_*

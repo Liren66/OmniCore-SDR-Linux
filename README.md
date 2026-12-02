@@ -1,162 +1,160 @@
 # OmniCore SDR Linux
 
-**English** · [简体中文](README.zh-CN.md)
+**OmniCore SDR（Zynq-7020 + AD9361 + CH32H417 USB3）的 Linux 系统**：把原来的裸机 SDK 命令固件原样搬到 Linux 用户态运行，USB3/OCH 的使用方式与裸机完全一致，同时多出一条以太网 libiio 通路，可以直接接 IIO Oscilloscope、GNU Radio、pyadi-iio、MATLAB 等 ADI 生态工具。
 
-**Linux for OmniCore SDR (Zynq-7020 + AD9361 + CH32H417 USB3)**: the bare-metal SDK command firmware runs unchanged in Linux user space, so USB3/OCH works exactly as it does on bare metal, and you also get an Ethernet libiio path that plugs straight into ADI ecosystem tools such as IIO Oscilloscope, GNU Radio, pyadi-iio, and MATLAB.
+- 当前版本 **1.4.0**（2026-12-03），对应固件 [OmniCore-SDR-Firmware v2026.12.02](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.02)（`69259ec`，`SDK_CMD_1.3_20261202_HOP`；FPGA `CH32H417_IP` 1.3 + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1），bitstream 与裸机固件相同。
+- **USB 传输为成帧格式，需要 OmniCore Host 0.6.0 及以上；多板同步 `och sync` 需要 0.7.0；硬件跳频功能需要 [OmniCore Host 0.9.1](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v0.9.1)（0.9.0+）。** 镜像内置 `iperf3` 便于千兆网口吞吐测试；旧版 OCH（0.5.x 及以前）请继续使用 1.2.2 镜像。
+- 一条命令（Docker）编出整卡镜像：U-Boot 2024.01 + ADI Linux 2023_R2（6.1）+ Debian 12 armhf。
+- 1.3.0 已完成实板刷卡验证（USB3、硬件时间戳、多板同步单板回环、libiio 全部通过），测试结果见下文和 [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md)。
 
-- Current version **1.3.1** (2026-11-07), matching firmware [OmniCore-SDR-Firmware v2026.11.07.2](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.11.07.2) (`ce7921c`, `SDK_CMD_1.2_20261107_SYNC`; FPGA `CH32H417_IP` 1.3 + `OC_SYNC_AXI` 1.0). The bitstream is the same as the bare-metal firmware.
-- **USB transfer is framed and needs OmniCore Host 0.6.0 or later; multi-board sync (`och sync`) needs 0.7.0.** For older OCH (0.5.x and earlier), keep using the 1.2.2 image.
-- One command (Docker) builds the full SD card image: U-Boot 2024.01 + ADI Linux 2023_R2 (6.1) + Debian 12 armhf.
-- 1.3.0 has been verified on real boards from a freshly flashed card (USB3, hardware timestamps, single-board multi-board-sync loopback, and libiio all pass); results below and in [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md) (in Chinese).
+![系统架构](docs/images/architecture.svg)
 
-![System architecture](docs/images/architecture.svg)
+## 目录
 
-## Contents
+- [主要功能](#主要功能)
+- [特色功能](#特色功能)
+- [性能一览](#性能一览)
+- [快速开始](#快速开始)（刷卡、启动、网络、**登录方式**）
+- [使用](#使用)
+- [编译](#编译)
+- [配置](#配置)
+- [测试结果](#测试结果)
+- [注意事项](#注意事项)
+- [目录结构](#目录结构)
+- [版本历史](#版本历史)
+- [许可证](#许可证)
 
-- [Main features](#main-features)
-- [Highlights](#highlights)
-- [Performance at a glance](#performance-at-a-glance)
-- [Quick start](#quick-start) (flashing, boot, network, **login**)
-- [Usage](#usage)
-- [Building](#building)
-- [Configuration](#configuration)
-- [Test results](#test-results)
-- [Notes](#notes)
-- [Layout](#layout)
-- [Version history](#version-history)
-- [License](#license)
+## 主要功能
 
-## Main features
+- **USB3 / OCH 与裸机一致**：omnicored 把 SDK 的 `console_commands/`、`platform_xilinx/`、no-OS AD9361 驱动和 CH32H417_IP 驱动**原样编译**，只替换 Xilinx BSP 头文件（`omnicored/shim/`）：
+  `Xil_In32/Out32`→`/dev/mem`，`XSpiPs`→spidev，`XGpioPs`→GPIO 字符设备，`XScuGic`→UIO 中断，`XUartNs550`→8250 tty，`XAdcPs`→内核 xadc。OCH 命令协议、封装、EVT、溢出恢复都与裸机相同，`och` 主机工具无需任何修改。
+- **成帧传输、硬件时间戳与多板同步（1.3.0）**：与裸机固件 v2026.11.07.2 相同。每个 16 KiB USB 块带 16 字节头和 64 位样点时间；外部 / 内部 PPS 对时、定时 RX、定时 TX；多板同步（REF_OUT 菊花链共享 10 MHz、TRIG / AD9361_SYNC、AD9361 MCS、公共时间装载，或公共 10 MHz + PPS）。同步 IP `OC_SYNC_AXI` 由 omnicored 经 `/dev/mem` 访问，用法见 [固件文档](https://github.com/Liren66/OmniCore-SDR-Firmware/blob/main/docs/multi-board-sync.md)。
+- **硬件高速跳频与默认关闭 FIR（1.4.0）**：集成固件 v2026.12.02 的 `OC_HOP_ENGINE_AXI` v1.1（`0x43C40000`，由 omnicored 经 `/dev/mem` 访问）及 `sdr_hop` 命令，支持 70 MHz–6 GHz 样点精确同步跳频（单向最高 20,000 跳/秒、双向 FDD 最高 10,000 跳/秒，支持不停流热切换）；启动时默认关闭 AD9361 内部可编程 FIR，并在硬件跳频占用 PL SPI MUX 期间阻止 libiio 抢占。
+- **以太网工具内置 `iperf3`**：支持直接运行 `iperf3 -s` / `iperf3 -c` 排查千兆以太网链路吞吐。
+- **以太网 libiio**：标准 ADI 内核驱动（ad9361 / cf_axi_adc / cf_axi_dds）+ iiod，端口 30431，mDNS 广播 `_iio._tcp`，主机名 `omnicore-sdr.local`。RX、TX（DDS DMA）都可用。
+- **同一颗 AD9361 自动仲裁**：上电默认 USB 模式；USB 空闲时 libiio 连接自动接管；任何 OCH 命令都能把 AD9361 收回来。
+- **整卡镜像**：SD 卡启动，首次启动自动把 rootfs 扩展到整卡、生成 SSH 主机密钥和固定 MAC。
+- **可追溯**：固件提交、bitstream sha256、构建日期写进 `/etc/omnicore-sdr-release`，`omnicored -V` 报告 `bitstream bit-<sha256 前 12 位>`；`system_info?` 与裸机一致，报告 `fpga=CH32H417_IP_0x01030001`。
 
-- **USB3 / OCH identical to bare metal**: omnicored compiles the SDK's `console_commands/`, `platform_xilinx/`, the no-OS AD9361 driver, and the CH32H417_IP driver **unchanged**, replacing only the Xilinx BSP headers (`omnicored/shim/`):
-  `Xil_In32/Out32`→`/dev/mem`, `XSpiPs`→spidev, `XGpioPs`→GPIO character device, `XScuGic`→UIO interrupts, `XUartNs550`→8250 tty, `XAdcPs`→kernel xadc. The OCH command protocol, framing, EVT, and overflow recovery are the same as bare metal; the `och` host tool needs no changes.
-- **Framed transfer, hardware timestamps, and multi-board sync (1.3.0)**: same as bare-metal firmware v2026.11.07.2. Every 16 KiB USB block has a 16-byte header and a 64-bit sample time; time set from external / internal PPS, timed RX, timed TX; multi-board sync (10 MHz shared over a REF_OUT daisy chain, TRIG / AD9361_SYNC, AD9361 MCS, common time load, or a shared 10 MHz + PPS). omnicored accesses the sync IP `OC_SYNC_AXI` through `/dev/mem`; usage is in the [firmware docs](https://github.com/Liren66/OmniCore-SDR-Firmware/blob/main/docs/multi-board-sync.md).
-- **Ethernet libiio**: standard ADI kernel drivers (ad9361 / cf_axi_adc / cf_axi_dds) + iiod on port 30431, mDNS advertising `_iio._tcp`, hostname `omnicore-sdr.local`. Both RX and TX (DDS DMA) work.
-- **Automatic arbitration of the single AD9361**: USB mode by default at power-on; a libiio connection takes over automatically when USB is idle; any OCH command takes the AD9361 back.
-- **Full SD card image**: boots from SD; on first boot it grows the rootfs to fill the card and generates SSH host keys and a fixed MAC.
-- **Traceable**: firmware commit, bitstream sha256, and build date are written to `/etc/omnicore-sdr-release`; `omnicored -V` reports `bitstream bit-<first 12 hex digits of sha256>`; `system_info?` matches bare metal and reports `fpga=CH32H417_IP_0x01030001`.
+## 特色功能
 
-## Highlights
+### 1. OCH 优先的模式切换
 
-### 1. OCH-first mode switching
+![模式切换](docs/images/mode-switch.svg)
 
-![Mode switching](docs/images/mode-switch.svg)
+- libiio 只能在 USB 空闲（无推流、无 TX、3 s 内无 OCH 命令）时接管，约 2.0 s（其中 AD9361 LVDS 接口校准约 1.4 s）。USB 正忙时 libiio 客户端收到 `Device or resource busy (16)`，USB 推流不受任何影响。
+- IIO 模式（或切换途中）收到 **任何 OCH 命令**：命令先排队 → 断开所有 libiio 客户端 → 收回 AD9361（冷启动默认参数，SDK 内存中的 FIR/RX 校正/LO 源目标保留）→ 按顺序执行排队的命令。实测 1.4–2.1 s，在 OCH 默认 5 s 超时之内，OCH 端看起来只是这一条命令慢了一点。
+- `owner?` 命令随时可查当前归属：`owner=usb|libiio|switching clients=N iio=enabled och_preempt=1`。
+- 驱动绑定/解绑在工作线程里做，切换期间主循环照常服务 CH32 串口和 VCXO。
 
-- libiio can take over only when USB is idle (no streaming, no TX, no OCH command in the last 3 s); takeover takes about 2.0 s (of which about 1.4 s is AD9361 LVDS interface calibration). While USB is busy, a libiio client gets `Device or resource busy (16)` and USB streaming is unaffected.
-- In IIO mode (or mid-switch), on **any OCH command**: the command is queued → all libiio clients are disconnected → the AD9361 is reclaimed (cold-start defaults; the FIR, RX correction, and LO source targets held in SDK memory are kept) → the queued commands run in order. Measured 1.4–2.1 s, within OCH's default 5 s timeout, so on the OCH side it just looks like that one command was a bit slow.
-- `owner?` reports the current owner at any time: `owner=usb|libiio|switching clients=N iio=enabled och_preempt=1`.
-- Driver bind/unbind runs in a worker thread, so the main loop keeps serving the CH32 serial link and VCXO during a switch.
+### 2. libiio 零拷贝（1.2.0）
 
-### 2. libiio zero copy (1.2.0)
+![数据路径](docs/images/zero-copy.svg)
 
-![Data path](docs/images/zero-copy.svg)
+1.1.0 的数据路径是：iiod 用 `write()` 从**不可缓存**的 DMA 内存逐字节拷进本地 TCP，再由 omnicored 的 splice 代理转发。CPU1 被拷贝占满，吞吐卡在 58 MB/s 左右。1.2.0 把这条路径改成了真正的零拷贝：
 
-In 1.1.0, iiod used `write()` to copy byte by byte from **uncached** DMA memory into a local TCP socket, which omnicored's splice proxy then forwarded. CPU1 was saturated by copying and throughput stalled around 58 MB/s. 1.2.0 turns this into real zero copy:
+- **内核补丁**（`patches/linux/`）：IIO DMA 块改用 `vm_insert_page` 映射给用户态，页可以交给网络栈；在网络栈释放这些页（数据被 TCP 确认）之前，不把块交回 DMA、也不释放，保证重传数据正确。
+- **iiod 补丁**（`patches/iiod/`，基于 libiio v0.24）：数据在 DMA 块里时用 `vmsplice()` + `splice()` 直接挂进 socket；`iiod -i` 可以按连接运行；打开缓冲区前先检查设备是否被占用。
+- **omnicored**：去掉本地代理，每个 libiio 连接 fork 一个 iiod，连接直接作为它的 stdin/stdout。
+- **CMA 放在低端内存**（`boot.cmd` 的 `cma=128M@0-0x30000000`）：GEM 网卡没有 HIGHDMA 能力，高端内存的页会在 GSO 分段时被再拷一遍。
 
-- **Kernel patch** (`patches/linux/`): IIO DMA blocks are mapped to user space with `vm_insert_page`, so the pages can be handed to the network stack; a block is not returned to DMA or freed until the network stack releases those pages (the data has been ACKed by TCP), so retransmitted data stays correct.
-- **iiod patch** (`patches/iiod/`, based on libiio v0.24): data in DMA blocks is attached directly to the socket with `vmsplice()` + `splice()`; `iiod -i` runs per connection; the device is checked for an existing owner before a buffer is opened.
-- **omnicored**: the local proxy is gone; each libiio connection forks its own iiod with the connection as its stdin/stdout.
-- **CMA in low memory** (`cma=128M@0-0x30000000` in `boot.cmd`): the GEM NIC is not HIGHDMA-capable, so high-memory pages would be copied again during GSO segmentation.
+结果：吞吐 +35%，iiod 所在 CPU1 的负载从约 85% 降到约 20%，瓶颈变成网卡中断和千兆链路本身。
 
-Result: +35% throughput, load on CPU1 (where iiod runs) drops from about 85% to about 20%, and the bottleneck becomes NIC interrupts and the Gigabit link itself.
+### 3. 实时性与启动时间
 
-### 3. Real-time behavior and boot time
+- USB 模式主循环 `SCHED_FIFO 50`、`mlockall`、绑 CPU1；CH32/UART/SPI/PPS 中断也绑 CPU1，网口和 SD 中断留在 CPU0。IIO 模式降回普通调度。
+- omnicored 不等 `basic.target`，journald 起来就启动；U-Boot 不等待；网口提前自协商；关掉了没用的定时任务。重启后 **OCH 16.7 s 可用**（1.0.0 为 24.7 s）。
 
-- In USB mode the main loop runs `SCHED_FIFO 50` with `mlockall`, pinned to CPU1; the CH32/UART/SPI/PPS interrupts are pinned to CPU1 too, while Ethernet and SD interrupts stay on CPU0. IIO mode drops back to normal scheduling.
-- omnicored does not wait for `basic.target` and starts as soon as journald is up; U-Boot does not wait; the Ethernet link negotiates early; unused timers are disabled. After reboot **OCH is usable in 16.7 s** (24.7 s in 1.0.0).
+### 4. 掉电保护
 
-### 4. Power-loss protection
+内核以只读挂载根分区，`systemd-fsck`（`fsck.repair=yes`）检查后再按 fstab 挂成可写，`errors=remount-ro`；`/boot`（FAT）平时只读；`/tmp` 和 journald 在内存里。板子随时断电都不会写坏系统。
 
-The kernel mounts the root partition read-only; after `systemd-fsck` (`fsck.repair=yes`) checks it, it is remounted read-write per fstab with `errors=remount-ro`. `/boot` (FAT) is normally read-only; `/tmp` and journald live in RAM. Pulling power at any time won't corrupt the system.
+### 5. 精简内核
 
-### 5. Slim kernel
+只保留板上存在的硬件：去掉 HDMI/DRM、FB、声卡、USB、摄像头、无线、触摸屏，PHY 只留 Realtek。zImage 8.79 → 7.30 MB，模块 154 → 2 个。保留 debugfs（AD9361 的 IIO 调试属性如 `loopback` 在 debugfs 里）。
 
-Only hardware present on the board is kept: HDMI/DRM, framebuffer, sound, USB, cameras, wireless, and touchscreens are removed, and only the Realtek PHY driver remains. zImage 8.79 → 7.30 MB, modules 154 → 2. debugfs is kept (AD9361 IIO debug attributes such as `loopback` live there).
+## 性能一览
 
-## Performance at a glance
-
-| Item | Measured (1.3.0; 1.2.0 where noted) |
+| 项目 | 实测（1.3.0，另注明的为 1.2.0） |
 |---|---|
-| USB3 (OCH bench, 30 s, same as bare metal) | 2T2R 12-bit 44 MSPS, 1T2R 58.5 MSPS, 2T1R 58 MSPS, 2RX 61.44 MSPS, 2T2R 8-bit 61.44 MSPS; 0 faults |
-| libiio RX throughput (Ethernet) | Single RX (2 channels) 72–78 MB/s; dual RX (4 channels) 89–101 MB/s |
-| **libiio single-RX continuous sample rate** | **20 MSPS stable** (1.3.0: 1 GiB continuous, 0 gaps; 1.2.0: 2 GiB); 21 MSPS also runs continuously but is near the limit; 22 MSPS cannot keep up (1.2.0) |
-| libiio dual-RX continuous sample rate | 10 MSPS (0 gaps) |
-| libiio takeover / OCH reclaim | About 2.3 s / 1.4 s (1.2.0: 2.0 s / 1.4–2.1 s) |
-| Reboot to ready | OCH 16.4 s, ping 32.4 s, SSH 33.1 s, libiio 39.1 s |
+| USB3（OCH bench，30 s，与裸机相同） | 2T2R 12 bit 44 MSPS、1T2R 58.5 MSPS、2T1R 58 MSPS、2RX 61.44 MSPS、2T2R 8 bit 61.44 MSPS；0 故障 |
+| libiio RX 吞吐（以太网） | 单路 RX（2 通道）72–78 MB/s；双路 RX（4 通道）89–101 MB/s |
+| **libiio 单路 RX 连续采样率** | **20 MSPS 稳定**（1.3.0：1 GiB 连续 0 断档；1.2.0：2 GiB）；21 MSPS 也能连续但已贴近上限；22 MSPS 跟不上（1.2.0） |
+| libiio 双路 RX 连续采样率 | 10 MSPS（0 断档） |
+| libiio 接管 / OCH 抢回 | 约 2.3 s / 1.4 s（1.2.0：2.0 s / 1.4–2.1 s） |
+| 重启到可用 | OCH 16.4 s，ping 32.4 s，SSH 33.1 s，libiio 39.1 s |
 
-![Throughput](docs/images/throughput.svg)
+![吞吐](docs/images/throughput.svg)
 
-![Single-RX sample rate](docs/images/samplerate.svg)
+![单路采样率](docs/images/samplerate.svg)
 
-> In IIO DMA, libiio samples take 16 bits per I/Q component (4 bytes per complex sample), so Ethernet tops out at about 20 MSPS for one RX and about 10 MSPS for two. For full rate (61.44 MSPS, 2×2), use USB3.
-> Throughput also depends on the PC (the figures above are from Windows 11 with an Intel I219 Gigabit NIC).
+> libiio 的样点在 IIO DMA 里每个 I/Q 分量占 16 bit（每个复样点 4 字节），所以以太网上单路最多约 20 MSPS、双路约 10 MSPS。需要满速率（61.44 MSPS、2×2）时请走 USB3。
+> 吞吐和 PC 端也有关系（以上为 Windows 11 + Intel I219 千兆网卡实测）。
 
-![CPU load](docs/images/cpu-load.svg)
+![CPU 负载](docs/images/cpu-load.svg)
 
-![Boot timeline](docs/images/boot-timeline.svg)
+![启动时间](docs/images/boot-timeline.svg)
 
-## Quick start
+## 快速开始
 
-### 1. Flash the card
+### 1. 刷卡
 
-Prebuilt images are in [Releases](../../releases): `omnicore-sdr-1.3.1-sd.img.xz` (about 80 MB, 865 MiB uncompressed, grows to fill the card on first boot). Any SD card of 2 GB or more works.
+现成镜像在 [Releases](../../releases) 里：`omnicore-sdr-1.3.1-sd.img.xz`（约 80 MB，解压后 865 MiB，首次启动自动扩展到整卡），≥ 2 GB 的 SD 卡即可。
 
 ```bash
 sha256sum -c omnicore-sdr-1.3.1-sd.img.xz.sha256
 xz -dc omnicore-sdr-1.3.1-sd.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress
 ```
 
-On Windows, pick the `.img.xz` directly in balenaEtcher or Rufus; no need to decompress first. Images you build yourself are at `out/omnicore-sdr-sd.img`.
+Windows 用 balenaEtcher 或 Rufus 直接选 `.img.xz` 写入即可，不用先解压。自己编译的镜像在 `out/omnicore-sdr-sd.img`。
 
-### 2. Boot
+### 2. 启动
 
-DIP switch S3 controls MIO4: toward 3V3 = MIO[5:3]=110 = **SD boot**; the other side = QSPI boot (original bare-metal firmware). U-Boot loads `system_top.bit` with `fpga loadb`, then boots Linux.
+拨码开关 S3 控制 MIO4：拨到 3V3 一侧 = MIO[5:3]=110 = **SD 启动**；另一侧 = QSPI 启动（原裸机固件）。U-Boot 先 `fpga loadb` 加载 `system_top.bit`，再启动 Linux。
 
-The boot console shows the same **OmniCore SDR** ASCII banner as OCH, and so does the serial login prompt. SSH shows a one-line version before authentication; after login it shows the OmniCore SDR banner in **blue** with version, firmware, and kernel information.
+启动串口会显示与 OCH 相同的 **OmniCore SDR** ASCII 标识，串口登录提示也会显示。SSH 连接认证前显示一行版本；登录后以**蓝色**显示 OmniCore SDR 标识，并附版本、固件和内核信息。
 
-> The pre-authentication SSH banner is not colored: the OpenSSH client on Linux / macOS escapes its control characters into literal `\033[...` text. The post-login `/etc/motd` is printed as is, so every client shows the colors.
+> 认证前的 SSH 横幅不加颜色：Linux / macOS 的 OpenSSH 客户端会把其中的控制字符转义成 `\033[...` 文本。登录后的 `/etc/motd` 原样输出，所有客户端都能显示颜色。
 
-<p align="center"><img src="docs/images/ssh-login.png" width="640" alt="SSH login: one-line version before authentication, blue OmniCore SDR banner after login"></p>
+首次启动会多花约 16 s（扩展 rootfs、生成 SSH 主机密钥和固定 MAC），OCH 不受影响。重新刷卡后 SSH 主机密钥会变，PC 端需先删除旧记录（`ssh-keygen -R 192.168.2.1`）。
 
-The first boot takes about 16 s longer (growing the rootfs, generating SSH host keys and a fixed MAC); OCH is not affected. After reflashing, the SSH host key changes, so remove the old entry on the PC first (`ssh-keygen -R 192.168.2.1`).
+### 3. 网络
 
-### 3. Network
+- dhcpcd 先尝试 DHCP，**5 s 内拿不到地址则使用 `192.168.2.1/24`**（Pluto 习惯）。直连 PC 时把 PC 网卡设成 `192.168.2.x/24`（例如 `192.168.2.11`）。
+- 拿到 DHCP 地址时不会再挂 192.168.2.1（避免与路由器冲突）。
+- mDNS：`omnicore-sdr.local`。MAC 地址首次启动随机生成后固定在该卡上。
 
-- dhcpcd tries DHCP first; **if it gets no address within 5 s it uses `192.168.2.1/24`** (the Pluto convention). For a direct PC connection, set the PC NIC to `192.168.2.x/24` (for example `192.168.2.11`).
-- When a DHCP address is obtained, 192.168.2.1 is not added (to avoid clashing with the router).
-- mDNS: `omnicore-sdr.local`. The MAC address is generated randomly on first boot and then fixed for that card.
+### 4. 登录方式
 
-### 4. Login
-
-| Method | Details |
+| 方式 | 说明 |
 |---|---|
-| SSH | `ssh OmniCore@192.168.2.1` (or `OmniCore@omnicore-sdr.local`), port 22, password login allowed |
-| Serial console | UART0 (MIO14/15, through FT2232 channel B, sharing the Type-C port with JTAG), 115200 8N1 |
-| Account | `OmniCore` / `root` (user name is case-sensitive; UID 0, so it has administrator rights directly) |
+| SSH | `ssh OmniCore@192.168.2.1`（或 `OmniCore@omnicore-sdr.local`），端口 22，允许密码登录 |
+| 串口控制台 | UART0（MIO14/15，经 FT2232 B 通道，与 JTAG 共用 Type-C），115200 8N1 |
+| 账号 | `OmniCore` / `root`（用户名区分大小写，UID 0，直接拥有管理员权限） |
 
-Only `OmniCore` can log in; its home directory is `/root`. The old `OmniCore-SDR` user has been removed. A locked `root` entry with no login shell is kept internally for Debian compatibility; you cannot log in as `root`. After login, `whoami` shows `OmniCore` and `id -u` is `0`, so you can manage the system without sudo.
+仅 `OmniCore` 可登录，主目录为 `/root`；旧的 `OmniCore-SDR` 用户已移除。系统内部保留锁定且无登录 shell 的 `root` 记录以兼容 Debian，不能使用 `root` 登录。登录后 `whoami` 显示 `OmniCore`，`id -u` 为 `0`，无需 sudo 即可管理系统。
 
-> **Change the default password soon** (`passwd`), or add your public key and turn off password login (`PasswordAuthentication no` in `/etc/ssh/sshd_config`).
+> **请尽快修改默认密码**（`passwd`），或者放入公钥后关闭密码登录（`/etc/ssh/sshd_config` 的 `PasswordAuthentication no`）。
 
-Version information: `cat /etc/omnicore-sdr-release`, `uname -r` (`6.1.70-OmniCore-SDR`), `omnicored -V`.
+版本信息：`cat /etc/omnicore-sdr-release`、`uname -r`（`6.1.70-OmniCore-SDR`）、`omnicored -V`。
 
-## Usage
+## 使用
 
-### OCH (USB3)
+### OCH（USB3）
 
-Exactly the same as with the bare-metal firmware (needs OCH 0.6.0 or later), for example:
+与裸机固件完全相同（需要 OCH 0.6.0 及以上），例如：
 
 ```bash
 och info
 och selftest
 och bench --rx --tx --channels 1,2 --sample-rate 30.72M --seconds 10
-och get system.info          # firmware=SDK_CMD_1.2_20261107_SYNC, fpga=CH32H417_IP_0x01030001, console_rx=irq
-och sync --devices M,S1      # multi-board sync (OCH 0.7.0); on a single board, self-test with och sync --loopback --no-mcs
+och get system.info          # firmware=SDK_CMD_1.2_20261107_SYNC、fpga=CH32H417_IP_0x01030001、console_rx=irq
+och sync --devices M,S1      # 多板同步（OCH 0.7.0），单板可用 och sync --loopback --no-mcs 自测
 ```
 
-Multi-board sync and hardware timestamps work only in USB (OCH) mode; the time base is not guaranteed continuous while libiio has control, so resync after switching back to USB.
+多板同步、硬件时间戳只在 USB（OCH）模式下工作；libiio 接管期间时间基准不保证连续，切回 USB 后需重新同步。
 
-### libiio (Ethernet)
+### libiio（以太网）
 
 ```bash
 iio_info -u ip:192.168.2.1
@@ -165,151 +163,152 @@ iio_attr -u ip:192.168.2.1 -i -c ad9361-phy voltage0 sampling_frequency 20000000
 iio_readdev -u ip:192.168.2.1 -b 1048576 -s 20000000 cf-ad9361-lpc voltage0 voltage1 > rx.bin
 ```
 
-In GNU Radio / pyadi-iio / IIO Oscilloscope, use the URI `ip:192.168.2.1`.
+GNU Radio / pyadi-iio / IIO Oscilloscope 的 URI 都填 `ip:192.168.2.1`。
 
-- The first connection waits about 2 s while it takes over the AD9361 (libiio's default 5 s timeout is enough); each new connection after that takes about 0.1 s.
-- TX attenuation starts at 89.75 dB (muted); set `hardwaregain` from libiio before transmitting.
-- 5 s after the last client disconnects, the board switches back to USB mode; RF settings return to cold-start defaults, and OCH sends them again when it opens the device.
-- If you don't need libiio, set `iio_enable = 0` in the configuration.
+- 第一次连接要等约 2 s 接管 AD9361（libiio 默认超时 5 s，够用）；之后每个新连接约 0.1 s。
+- TX 衰减初值为 89.75 dB（静音），发射前需在 libiio 端设置 `hardwaregain`。
+- 最后一个客户端断开 5 s 后自动切回 USB 模式；RF 参数恢复为冷启动默认值，OCH 打开设备时会重新下发。
+- 不需要 libiio 时可在配置里设 `iio_enable = 0`。
 
-### Logs
+### 查看日志
 
 ```bash
-journalctl -u omnicored -f     # time taken by each switch, RF init time, and SPI transfer counts
+journalctl -u omnicored -f     # 每次切换的耗时、RF 初始化耗时和 SPI 传输次数
 ```
 
-journald is kept in memory only (`Storage=volatile`) and does not survive a reboot.
+journald 只存在内存里（`Storage=volatile`），重启后不保留。
 
-## Building
+## 编译
 
-You need Docker (no Xilinx tools, no cross compiler on the host). Put the firmware repository next to this one:
+需要 Docker（不需要 Xilinx 工具，不需要在主机上装交叉编译器）。把固件仓库放在旁边：
 
 ```text
 OminCore-SDR-LINUX/
 ├── OmniCore-SDR-Firmware/   # git clone https://github.com/Liren66/OmniCore-SDR-Firmware
-└── omnicore-linux/          # this repository
+└── omnicore-linux/          # 本仓库
 ```
 
 ```bash
 cd omnicore-linux
-./build.sh                       # all stages -> out/omnicore-sdr-sd.img
-./build.sh kernel                # kernel only
-./build.sh rootfs image          # redo rootfs and image only
-./build.sh clean                 # remove build/ and out/
+./build.sh                       # 全部阶段 -> out/omnicore-sdr-sd.img
+./build.sh kernel                # 只编内核
+./build.sh rootfs image          # 只重做 rootfs 和镜像
+./build.sh clean                 # 删除 build/ 和 out/
 ```
 
-- Stages: `uboot kernel dtb omnicored rootfs image`.
-- Environment variables:
-  - `FIRMWARE_DIR`: defaults to `../OmniCore-SDR-Firmware`.
-  - `APT_MIRROR`: defaults to `mirrors.ustc.edu.cn`.
-  - `JOBS`: number of parallel build jobs.
-  - `STRICT_FIRMWARE=1`: fail if the firmware commit differs from `FIRMWARE_LOCK` (by default it only warns).
-- The build scripts fetch sources into `.cache/`: ADI Linux `2023_R2`, U-Boot `v2024.01`, libiio `v0.24`. `patches/linux/` and `patches/iiod/` are applied automatically, skipping patches already applied. After changing a patch, restore the cache first, for example `git -C .cache/linux checkout -- .`.
-- The rootfs stage needs qemu-arm binfmt; `build.sh` registers it automatically (until the host reboots).
+- 阶段：`uboot kernel dtb omnicored rootfs image`。
+- 环境变量：
+  - `FIRMWARE_DIR`：默认 `../OmniCore-SDR-Firmware`。
+  - `APT_MIRROR`：默认 `mirrors.ustc.edu.cn`。
+  - `JOBS`：并行编译数。
+  - `STRICT_FIRMWARE=1`：固件提交与 `FIRMWARE_LOCK` 不一致时直接失败（默认只告警）。
+- 源码由构建脚本自动拉取到 `.cache/`：ADI Linux `2023_R2`、U-Boot `v2024.01`、libiio `v0.24`。`patches/linux/` 和 `patches/iiod/` 会自动打上，已经打过的补丁会跳过。修改补丁后需要先还原缓存，例如 `git -C .cache/linux checkout -- .`。
+- rootfs 阶段需要 qemu-arm binfmt：`build.sh` 会自动注册（直到主机重启）。
 
-Outputs are in `out/`:
+产物在 `out/`：
 
-| File | Description |
+| 文件 | 说明 |
 |---|---|
-| `omnicore-sdr-sd.img` (+`.sha256`) | Full card image: p1 FAT32 BOOT 256 MiB, p2 ext4 rootfs |
-| `boot/` | BOOT partition files: `BOOT.bin` (U-Boot SPL + ps7_init) `u-boot.img` `boot.scr` `zImage` `devicetree.dtb` `system_top.bit` |
+| `omnicore-sdr-sd.img` (+`.sha256`) | 整卡镜像：p1 FAT32 BOOT 256 MiB，p2 ext4 rootfs |
+| `boot/` | BOOT 分区文件：`BOOT.bin`（U-Boot SPL + ps7_init）`u-boot.img` `boot.scr` `zImage` `devicetree.dtb` `system_top.bit` |
 
-Component versions:
-- U-Boot v2024.01: the SPL uses `ps7_init_gpl.c` from the firmware repository directly; no FSBL needed.
-- ADI Linux 2023_R2 (6.1.70), plus `patches/linux`.
-- Debian 12 bookworm armhf, libiio 0.24.
-- iiod: libiio v0.24 plus `patches/iiod`, cross-compiled and installed at `/usr/local/sbin/iiod`.
+组件版本：
+- U-Boot v2024.01：SPL 直接使用固件仓库的 `ps7_init_gpl.c`，不需要 FSBL。
+- ADI Linux 2023_R2（6.1.70），加 `patches/linux`。
+- Debian 12 bookworm armhf，libiio 0.24。
+- iiod：libiio v0.24 加 `patches/iiod` 交叉编译，装在 `/usr/local/sbin/iiod`。
 
-## Configuration
+## 配置
 
-`/etc/omnicore/omnicored.conf`:
+`/etc/omnicore/omnicored.conf`：
 
-| Key | Default | Description |
+| 键 | 默认 | 说明 |
 |---|---|---|
-| `tty` | `/dev/ttyS1` | PL UART16550 (CH32 command link, 3.125 MBd) |
-| `spi_hz` | 2604166 | SPI clock in USB mode; 0 = same as bare metal (651 kHz). 2.6 MHz matches the kernel driver |
-| `iio_enable` | 1 | 0 = USB/OCH only, don't listen for libiio |
-| `listen_port` | 30431 | libiio port |
-| `iiod` | `/usr/local/sbin/iiod` | iiod run per connection; Debian's `/usr/sbin/iiod` also works, but without zero copy |
-| `quiet_ms` | 3000 | How long after the last OCH command before libiio may take over |
-| `grace_ms` | 5000 | How long after all libiio clients disconnect before switching back to USB |
-| `och_preempt` | 1 | OCH commands reclaim the AD9361; 0 = reply `ERR busy owner=libiio` |
-| `rt_priority` | 50 | SCHED_FIFO priority of the USB-mode main loop; 0 = normal scheduling |
-| `cpu` / `irq_cpu` | 1 / 1 | CPU for the main loop (and iiod) / CPU for CH32, UART, SPI, and PPS interrupts; -1 = no pinning |
+| `tty` | `/dev/ttyS1` | PL UART16550（CH32 命令链路，3.125 MBd） |
+| `spi_hz` | 2604166 | USB 模式 SPI 时钟；0 = 与裸机相同（651 kHz）。2.6 MHz 与内核驱动一致 |
+| `iio_enable` | 1 | 0 = 只做 USB/OCH，不监听 libiio |
+| `listen_port` | 30431 | libiio 端口 |
+| `iiod` | `/usr/local/sbin/iiod` | 每个连接运行的 iiod；Debian 的 `/usr/sbin/iiod` 也能用，但没有零拷贝 |
+| `quiet_ms` | 3000 | OCH 最后一条命令后多久才允许 libiio 接管 |
+| `grace_ms` | 5000 | libiio 全部断开后多久切回 USB |
+| `och_preempt` | 1 | OCH 命令收回 AD9361；0 = 回 `ERR busy owner=libiio` |
+| `rt_priority` | 50 | USB 模式主循环的 SCHED_FIFO 优先级；0 = 普通调度 |
+| `cpu` / `irq_cpu` | 1 / 1 | 主循环（及 iiod）所在 CPU / CH32、UART、SPI、PPS 中断所在 CPU；-1 = 不绑定 |
 
-After editing, run `systemctl restart omnicored`.
+改完 `systemctl restart omnicored`。
 
-## Test results
+## 测试结果
 
-All measured on real boards (PC: Windows 11, libiio 0.24). 1.3.0 was verified end to end from a freshly flashed card (OCH 0.7.0); first-boot data is from 1.2.0 (OCH 0.4.8). Detailed data, methods, and past results are in **[docs/TEST_RESULTS.md](docs/TEST_RESULTS.md)** (in Chinese); test scripts are in [tests/](tests/).
+全部在实板上测得（PC：Windows 11，libiio 0.24），1.3.0 为刷卡后整卡验证（OCH 0.7.0）；首次启动数据来自 1.2.0（OCH 0.4.8）。详细数据、测试方法和历次结果见 **[docs/TEST_RESULTS.md](docs/TEST_RESULTS.md)**，测试脚本在 [tests/](tests/)。
 
-| Item | Result |
+| 项目 | 结果 |
 |---|---|
-| First boot | Pass: grow / keys / MAC done in 15.8 s, OCH usable at kernel time 8.6 s, no failed units |
-| Reboot to ready | OCH 16.4 s, ping 32.4 s, SSH 33.1 s, libiio 39.1 s |
-| USB self-test (RX PRBS / TX loopback) | Pass |
-| USB 60 s full duplex | 184.5 MB/s (30.72M 12-bit) / 245.9 MB/s (61.44M 8-bit), 0 samples lost, 0 errors |
-| USB3 throughput limits (30 s) | 2T2R 12-bit 44, 1T2R 58.5, 2T1R 58, 2RX 61.44, 2T2R 8-bit 61.44 MSPS, 0 faults (same as bare metal) |
-| Hardware timestamps / single-board multi-board-sync loopback | `hw_timestamp_test` passes; `och sync --loopback --no-mcs` time load and interval exact |
-| libiio takeover / OCH reclaim | 2.02–2.06 s / 1.38–2.03 s |
-| libiio connect while USB is streaming | Refused with error 16 (EBUSY); streaming unaffected |
-| libiio throughput | Single RX 72–74 MB/s, dual RX 75–81 MB/s |
-| Data integrity (TX→RX digital loopback counter, per sample) | 0 errors |
-| IIO TX two-tone loopback | Pass |
-| 10-round switching soak (takeover → capture → OCH reclaim → self-test → USB streaming) | 10/10 pass (takeover 2.01–2.06 s, OCH reclaim 1.83–2.06 s) |
-| Two clients reading the same device at once | The later one gets EBUSY; the first is unaffected |
-| Robustness (killing clients mid-stream, repeatedly creating and destroying buffers) | No kernel warnings; all CMA returned |
+| 首次启动 | 通过：15.8 s 完成扩容/密钥/MAC，OCH 在内核时间 8.6 s 可用，无失败单元 |
+| 重启到可用 | OCH 16.4 s、ping 32.4 s、SSH 33.1 s、libiio 39.1 s |
+| USB 自检（RX PRBS / TX 回环） | 通过 |
+| USB 60 s 全双工 | 184.5 MB/s（30.72M 12 bit）/ 245.9 MB/s（61.44M 8 bit），0 丢样、0 错误 |
+| USB3 吞吐上限（30 s） | 2T2R 12 bit 44、1T2R 58.5、2T1R 58、2RX 61.44、2T2R 8 bit 61.44 MSPS，0 故障（与裸机相同） |
+| 硬件时间戳 / 多板同步单板回环 | `hw_timestamp_test` 通过；`och sync --loopback --no-mcs` 时间装载与间隔精确 |
+| libiio 接管 / OCH 抢回 | 2.02–2.06 s / 1.38–2.03 s |
+| USB 推流时连 libiio | 拒绝，错误码 16（EBUSY），推流不受影响 |
+| libiio 吞吐 | 单路 RX 72–74 MB/s，双路 RX 75–81 MB/s |
+| 数据完整性（TX→RX 数字回环计数器，逐样点） | 0 错误 |
+| IIO TX 双音回环 | 通过 |
+| 10 轮切换长测（接管 → 采集 → OCH 抢回 → 自检 → USB 推流） | 10/10 通过（接管 2.01–2.06 s，OCH 抢回 1.83–2.06 s） |
+| 两个客户端同时读同一设备 | 后来的收到 EBUSY，先来的不受影响 |
+| 健壮性（中途杀客户端、反复建拆缓冲区） | 无内核告警，CMA 全部归还 |
 
-**About the occasional failed switching round**: when streaming starts right after switching from libiio back to USB, a few RX overflows sometimes appear at the start; the firmware resyncs automatically, usually within 1 s. The test script counts "recovery longer than 1 s" as a failure, so the soak occasionally has a failed round (about 0–2/10 across runs). This has been present since 1.0.0 and is unrelated to the Linux-side changes (alternating new and old user space on the same kernel gives similar counts); it does not affect later streaming and is expected.
+**关于偶尔失败的切换轮次**：从 libiio 切回 USB 后立刻开始推流，开头偶尔会出现几次 RX overflow，固件会自动重同步，通常 1 s 内恢复。测试脚本把“恢复超过 1 s”判为失败，所以长测里偶尔会有一轮失败（历次约 0–2/10）。这是 1.0.0 起就有的现象，与 Linux 侧改动无关（同一内核上用新、旧用户态交替对照，次数相当），不影响后续推流，属于正常现象。
 
-## Notes
+## 注意事项
 
-- Power-on to OCH ready takes a dozen or so seconds (Linux boot), versus about 1 s on bare metal. `och info` times out during that window; just wait.
-- The kernel initializes the AD9361 once from the device tree at boot; omnicored then takes over and resets and re-initializes it following the SDK flow.
-  - The AD9361 settings in the device tree match `board_config.c`: LVDS, `rx_data_delay=4`, `tx_fb_clock_delay=7`, `lvds_invert` 0xFF/0x0F, DCXO 8/5920.
-- An OCH program that has the device open but sends no command for longer than `quiet_ms` can be taken over by libiio. Its next command reclaims the AD9361, but RF settings it sent earlier have reverted to cold-start defaults.
-- Each libiio connection is its own iiod process, so two clients cannot stream from the same device at once (the later one gets EBUSY). A single client's context connection and its RX and TX buffer connections don't interfere with each other.
-- The Ethernet PHY is an RTL8211FD (`phy-mode = "rgmii-id"`); PHYRSTB is tied to PS_POR#, so no GPIO reset is needed.
-- The SD card goes through a TXS0108 level shifter with no card detect: U-Boot and Linux both limit the SD clock to 25 MHz and disable 1.8 V signaling.
-- The QSPI W25Q256 (32 MB) is `/dev/mtd0` under Linux.
-- The board has no RTC and the image has no NTP client, so the system clock is wrong; when reading logs, go by monotonic time (`journalctl -o short-monotonic`).
+- 开机到 OCH 可用要十几秒（Linux 启动），裸机约 1 s。期间 `och info` 会超时，等待即可。
+- 内核启动时会按设备树先初始化一次 AD9361，随后 omnicored 接管，按 SDK 流程重新复位初始化。
+  - 设备树中的 AD9361 参数与 `board_config.c` 一致：LVDS、`rx_data_delay=4`、`tx_fb_clock_delay=7`、`lvds_invert` 0xFF/0x0F、DCXO 8/5920。
+- 一个已经打开设备、但超过 `quiet_ms` 没发命令的 OCH 程序，可能被 libiio 接管。它的下一条命令会收回 AD9361，但之前下发的 RF 配置已经变成冷启动默认值。
+- 每个 libiio 连接是独立的 iiod 进程，所以两个客户端不能同时读同一个设备的数据流（后来的收到 EBUSY）。同一客户端的上下文连接与 RX、TX 缓冲区连接互不影响。
+- 以太网 PHY 为 RTL8211FD（`phy-mode = "rgmii-id"`）；PHYRSTB 接 PS_POR#，无需 GPIO 复位。
+- SD 卡经 TXS0108 电平转换、无卡检测：U-Boot 和 Linux 都把 SD 时钟限制在 25 MHz，并禁止 1.8 V 信令。
+- QSPI W25Q256（32 MB）在 Linux 下为 `/dev/mtd0`。
+- 板子没有 RTC，镜像里也没有 NTP 客户端，系统时间不准；看日志时以单调时间（`journalctl -o short-monotonic`）为准。
 
-## Layout
+## 目录结构
 
 ```text
-build.sh                   Host entry point (docker build + run)
-VERSION / FIRMWARE_LOCK    This repository's version / verified firmware commit
-docker/Dockerfile          Build environment (Debian bookworm + ARM cross toolchain + debootstrap/qemu)
+build.sh                   主机入口（docker build + run）
+VERSION / FIRMWARE_LOCK    本仓库版本 / 已验证的固件提交
+docker/Dockerfile          构建环境（Debian bookworm + arm 交叉工具链 + debootstrap/qemu）
 scripts/                   build-all.sh / rootfs.sh / build-iiod.sh / image.sh / version-files.sh
-patches/linux/             Kernel patch: IIO DMA block zero copy
-patches/iiod/              iiod patch: zero-copy send, per-connection mode, owner check
-dts/                       Linux device tree; dts/u-boot/ U-Boot device tree
+patches/linux/             内核补丁：IIO DMA 块零拷贝
+patches/iiod/              iiod 补丁：零拷贝发送、按连接运行、占用检查
+dts/                       Linux 设备树；dts/u-boot/ U-Boot 设备树
 configs/                   kernel.fragment / uboot.fragment / boot.cmd
-omnicored/                 Daemon: omnicored.c (arbitration + per-connection iiod) hal.c hal_tty.c shim/ (BSP header replacements)
-rootfs-overlay/            systemd units, dhcpcd, avahi, omnicored.conf, first-boot script
-tests/                     On-board test scripts (PowerShell + Python, run on a Windows PC)
-docs/                      Test results, figures (generated by docs/images/make_figures.py)
+omnicored/                 守护进程：omnicored.c（仲裁 + 按连接启动 iiod）hal.c hal_tty.c shim/（BSP 头替换）
+rootfs-overlay/            systemd 单元、dhcpcd、avahi、omnicored.conf、首次启动脚本
+tests/                     板上测试脚本（PowerShell + Python，在 Windows PC 上运行）
+docs/                      测试结果、图片（docs/images/make_figures.py 生成）
 ```
 
-## License
+## 许可证
 
-Original code, scripts, configuration, and documentation in this project that the copyright holders can license themselves, and that are not marked otherwise, are released under
-**GNU General Public License v3.0 only (SPDX: `GPL-3.0-only`)**.
-See [LICENSE](LICENSE) for the full text, and the [third-party and component notices](THIRD_PARTY_NOTICES.md) for which terms apply to what.
+本项目可由项目著作权人自主授权、且未另行注明许可的原创代码、脚本、配置和文档，采用
+**GNU General Public License v3.0 only（SPDX：`GPL-3.0-only`）**。
+完整协议见 [LICENSE](LICENSE)，组件适用范围见 [第三方与组件许可说明](THIRD_PARTY_NOTICES.md)。
 
-The device trees keep their original GPL v2 / GPL v2-or-later notices; the Linux kernel and iiod patches follow the corresponding upstream licenses.
-U-Boot, ADI Linux, libiio, and Debian packages pulled in at build time, as well as the SDK, drivers, and bitstream from the Firmware repository,
-all keep their own license terms. This project's GPL-3.0 notice does not replace those terms, and does not mean that the full card image or the combined
-`omnicored` is licensed under GPL-3.0 as a whole, or that license compatibility of every dependency has been confirmed.
+设备树保留原有 GPL v2 / GPL v2 或后续版本的声明；Linux 内核与 iiod 的补丁沿用对应上游许可。
+构建时引入的 U-Boot、ADI Linux、libiio、Debian 软件包，以及 Firmware 仓库中的 SDK、驱动和位流，
+均保留各自许可条件。本项目的 GPL-3.0 声明不替代这些条款，也不表示整卡镜像或组合后的
+`omnicored` 已统一采用 GPL-3.0 或完成全部依赖的许可兼容性确认。
 
-## Version history
+## 版本历史
 
-| Version | Changes |
+| 版本 | 内容 |
 |---|---|
-| 1.3.1 | Show the OmniCore SDR banner in blue after SSH login; the pre-authentication banner is now a one-line version (works with Linux / macOS clients) |
-| 1.3.0 | Follow firmware v2026.11.07.2: framed USB transfer, hardware timestamps, event coalescing, multi-board sync (`OC_SYNC_AXI`); enable AD9361 CLK_OUT in the device tree (matching `board_config.c`); needs OCH 0.6.0+ |
-| 1.2.2 | Single login account `OmniCore` / `root` (UID 0); old root login disabled and old regular user removed; boot and SSH banners kept |
-| 1.2.1 | Boot, serial login, and SSH show the same OmniCore SDR ASCII banner as OCH; single banner source file `configs/banner.txt` |
-| 1.2.0 | libiio zero copy (kernel + iiod patches, one iiod per connection, low-memory CMA); libiio throughput 58 → 80 MB/s; single RX continuous at 20 MSPS |
-| 1.1.0 | OCH-first preemption; EBUSY refusal; real-time scheduling and IRQ pinning in USB mode; splice proxy; faster boot (OCH 24.7 → 16.6 s); power-loss protection; slim kernel; FIRMWARE_LOCK and bitstream traceability |
-| 1.0.0 | First release: SDK command firmware on Linux, with USB/OCH and libiio side by side |
+| 1.4.0 | 跟进固件 v2026.12.02（`SDK_CMD_1.3_20261202_HOP`）：新增 `OC_HOP_ENGINE_AXI` 1.1 硬件超宽带高速跳频（10k/20k 跳/秒 + 在线热切换）、上电默认关闭 AD9361 FIR；rootfs 预装 `iperf3`；硬件跳频需 OCH 0.9.0+（推荐 0.9.1） |
+| 1.3.1 | SSH 登录后以蓝色显示 OmniCore SDR 标识；认证前横幅改为一行版本（兼容 Linux / macOS 客户端） |
+| 1.3.0 | 跟进固件 v2026.11.07.2：成帧 USB 传输、硬件时间戳、事件合并、多板同步（`OC_SYNC_AXI`）；设备树开启 AD9361 CLK_OUT（与 `board_config.c` 一致）；需要 OCH 0.6.0+ |
+| 1.2.2 | 统一登录账号为 `OmniCore` / `root`（UID 0）；关闭旧 root 登录并移除旧普通用户；保留开机和 SSH 标识 |
+| 1.2.1 | 开机、串口登录和 SSH 连接显示与 OCH 相同的 OmniCore SDR ASCII 标识；统一标识源文件 `configs/banner.txt` |
+| 1.2.0 | libiio 零拷贝（内核 + iiod 补丁，每个连接一个 iiod，低端内存 CMA），libiio 吞吐 58 → 80 MB/s；单路 RX 可连续 20 MSPS |
+| 1.1.0 | OCH 优先抢占；EBUSY 拒绝；USB 模式实时调度和中断绑定；splice 代理；启动提速（OCH 24.7 → 16.6 s）；掉电保护；精简内核；FIRMWARE_LOCK 与 bitstream 追溯 |
+| 1.0.0 | 首个版本：SDK 命令固件在 Linux 上运行，USB/OCH 与 libiio 共存 |
