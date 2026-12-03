@@ -49,6 +49,7 @@
 #include "sdr_hop.h"
 #include "sdr_pps.h"
 #include "sdr_runtime.h"
+#include "sdr_uhsif_train.h"
 #include "sdr_vcxo.h"
 #include "pps_monitor.h"
 #include "parameters.h"
@@ -483,7 +484,7 @@ static void sdk_boot(void)
 static int usb_idle(uint64_t now)
 {
     return !sdr_state.tx_enabled && !sdr_state.usb_rx && !sdr_state.usb_tx &&
-           !sdr_hop_active() && !sdr_hop_spi_owned_by_pl() &&
+           !sdr_hop_active() && !sdr_hop_spi_owned_by_pl() && !sdr_uhsif_train_active() &&
            now - last_cmd_us >= (uint64_t)cfg.quiet_ms * 1000U;
 }
 
