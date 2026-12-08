@@ -77,12 +77,12 @@
 
 ## 性能一览
 
-| 项目 | 实测（1.3.0，另注明的为 1.2.0） |
+| 项目 | 实测（1.4.3 复测，其余来自 1.3.0 / 1.2.0） |
 |---|---|
 | USB3（OCH bench，30 s，与裸机相同） | 2T2R 12 bit 44 MSPS、1T2R 58.5 MSPS、2T1R 58 MSPS、2RX 61.44 MSPS、2T2R 8 bit 61.44 MSPS；0 故障 |
-| libiio RX 吞吐（以太网） | 单路 RX（2 通道）72–78 MB/s；双路 RX（4 通道）89–101 MB/s |
-| **libiio 单路 RX 连续采样率** | **20 MSPS 稳定**（1.3.0：1 GiB 连续 0 断档；1.2.0：2 GiB）；21 MSPS 也能连续但已贴近上限；22 MSPS 跟不上（1.2.0） |
-| libiio 双路 RX 连续采样率 | 10 MSPS（0 断档） |
+| libiio RX 吞吐（以太网，1.4.3） | `iio_throughput` 32M 样点：单路 85.6–90.5 MB/s、双路 96.8–100.4 MB/s；1 GiB 连续采集最高 **105.1 MB/s** |
+| **libiio 单路 RX 连续采样率（1.4.3）** | **27.0 MSPS 稳定**（1 GiB / 256 块连续 0 断档，实测 105.1 MB/s）；28.0 MSPS 出现 184 次断档（吞吐封顶 105.7 MB/s） |
+| **libiio 双路 RX 连续采样率（1.4.3）** | **13.5 MSPS 稳定**（1 GiB / 128 块连续 0 断档，实测 104.3 MB/s）；14.0 MSPS 出现 50 次断档（105.2 MB/s） |
 | libiio 接管 / OCH 抢回 | 约 2.3 s / 1.4 s（1.2.0：2.0 s / 1.4–2.1 s） |
 | 重启到可用 | OCH 16.4 s，ping 32.4 s，SSH 33.1 s，libiio 39.1 s |
 
@@ -90,8 +90,8 @@
 
 ![单路采样率](docs/images/samplerate.svg)
 
-> libiio 的样点在 IIO DMA 里每个 I/Q 分量占 16 bit（每个复样点 4 字节），所以以太网上单路最多约 20 MSPS、双路约 10 MSPS。需要满速率（61.44 MSPS、2×2）时请走 USB3。
-> 吞吐和 PC 端也有关系（以上为 Windows 11 + Intel I219 千兆网卡实测）。
+> libiio 的样点在 IIO DMA 里每个 I/Q 分量占 16 bit（单路复样点 4 字节、双路 8 字节），千兆以太网有效负载上限约 108 MB/s（864 Mbps），因此单路连续无丢样上限约 **27 MSPS**、双路约 **13.5 MSPS**（SDR++ 等实时解调软件因缓冲区较小建议日常使用 20–25 MSPS）。需要满速率（61.44 MSPS、2×2）时请走 USB3。
+> 吞吐与 PC 端网卡及 libiio 版本有关（1.4.3 数据为 Windows 11 + 千兆网卡 + libiio 0.26 实测；1.2.0 基线为 Windows 11 + Intel I219 + libiio 0.24）。
 
 ![CPU 负载](docs/images/cpu-load.svg)
 
@@ -241,7 +241,7 @@ cd omnicore-linux
 
 ## 测试结果
 
-全部在实板上测得（PC：Windows 11，libiio 0.24），1.3.0 为刷卡后整卡验证（OCH 0.7.0）；首次启动数据来自 1.2.0（OCH 0.4.8）。详细数据、测试方法和历次结果见 **[docs/TEST_RESULTS.md](docs/TEST_RESULTS.md)**，测试脚本在 [tests/](tests/)。
+全部在实板上测得：libiio 吞吐、连续采样率与设备发现于 **1.4.3**（Windows 11，libiio 0.26）复测；整卡 USB/时间基准/多板同步验证来自 1.3.0（OCH 0.7.0）；首次启动数据来自 1.2.0（OCH 0.4.8）。详细数据、测试方法和历次结果见 **[docs/TEST_RESULTS.md](docs/TEST_RESULTS.md)**，测试脚本在 [tests/](tests/)。
 
 | 项目 | 结果 |
 |---|---|
@@ -253,7 +253,9 @@ cd omnicore-linux
 | 硬件时间戳 / 多板同步单板回环 | `hw_timestamp_test` 通过；`och sync --loopback --no-mcs` 时间装载与间隔精确 |
 | libiio 接管 / OCH 抢回 | 2.02–2.06 s / 1.38–2.03 s |
 | USB 推流时连 libiio | 拒绝，错误码 16（EBUSY），推流不受影响 |
-| libiio 吞吐 | 单路 RX 72–74 MB/s，双路 RX 75–81 MB/s |
+| libiio 吞吐（1.4.3） | 单路 RX（2 通道）85.6–90.5 MB/s（1 GiB 连续 **105.1 MB/s**）；双路 RX（4 通道）96.8–100.4 MB/s（1 GiB 连续 **104.3 MB/s**） |
+| libiio 连续零断档采样率（1.4.3，1 GiB） | 单路 RX **27.0 MSPS**（0 断档，28.0 MSPS 断档 184 次）；双路 RX **13.5 MSPS**（0 断档，14.0 MSPS 断档 50 次） |
+| libiio 自动发现（1.4.3） | `iio_info -s` 输出 `192.168.2.1 (OmniCore SDR), serial=<sn> [ip:omnicore-sdr.local]`，SDR++ 自动识别 |
 | 数据完整性（TX→RX 数字回环计数器，逐样点） | 0 错误 |
 | IIO TX 双音回环 | 通过 |
 | 10 轮切换长测（接管 → 采集 → OCH 抢回 → 自检 → USB 推流） | 10/10 通过（接管 2.01–2.06 s，OCH 抢回 1.83–2.06 s） |

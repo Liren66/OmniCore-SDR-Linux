@@ -7,6 +7,32 @@
 - 网线直连，板子地址 192.168.2.1。
 - 测试脚本见 [tests/](../tests/)。
 
+## 1.4.3 实板 libiio 发现、吞吐与连续采样率复测（2026-12-08）
+
+固件 v2026.12.07（`9468bff`，`CH32H417_IP` 1.3 `0x01030002` rev16），bitstream sha256 `c1f4e53a047e…`（`bit-c1f4e53a047e`）。PC：Windows 11，libiio 0.26，OCH 1.0.3，千兆网线直连 `192.168.2.1`。
+
+- **设备自动发现（`/etc/libiio.ini`）**：`iio_info -s` 输出 `0: 192.168.2.1 (OmniCore SDR), serial=OMNICORE68AA950A [ip:omnicore-sdr.local]`，符合 SDR++（`plutosdr_source`）正则解析规则，自动识别为 `(ip) OmniCore SDR [<serial>]`。
+- **原始吞吐（`iio_throughput.ps1`，32M 样点，`-b 1048576`，3 轮）**：
+  - 单路 RX（2 通道）：`90.5 / 85.6 / 89.3 MB/s`
+  - 双路 RX（4 通道）：`96.8 / 100.1 / 100.4 MB/s`
+- **连续零断档采样率（`iio_integrity.ps1 -GapsOnly`，块大小 1M 复样点，AD9361 数字回环逐块校验）**：
+
+| 采样率 | 通道 | 所需数据率 | 采集量 / 块数 | 实测平均吞吐 | 断档（`gaps`） |
+|---|---|---:|---|---:|---:|
+| 20.0 MSPS | 单路 RX（2ch） | 80.0 MB/s | 256 MiB / 64 块 | 74.1 MB/s | 0 |
+| 22.0 MSPS | 单路 RX（2ch） | 88.0 MB/s | 256 MiB / 64 块 | 80.9 MB/s | 0 |
+| 24.0 MSPS | 单路 RX（2ch） | 96.0 MB/s | 256 MiB / 64 块 | 87.1 MB/s | 0 |
+| 25.0 MSPS | 单路 RX（2ch） | 100.0 MB/s | 1 GiB / 256 块 | 97.5 MB/s | 0 |
+| 26.0 MSPS | 单路 RX（2ch） | 104.0 MB/s | 1 GiB / 256 块 | 101.4 MB/s | 0 |
+| **27.0 MSPS** | 单路 RX（2ch） | **108.0 MB/s** | 1 GiB / 256 块 | **105.1 MB/s** | **0** |
+| 28.0 MSPS | 单路 RX（2ch） | 112.0 MB/s | 1 GiB / 256 块 | 105.7 MB/s | **184** |
+| 12.0 MSPS | 双路 RX（4ch） | 96.0 MB/s | 1 GiB / 128 块 | 93.0 MB/s | 0 |
+| 13.0 MSPS | 双路 RX（4ch） | 104.0 MB/s | 1 GiB / 128 块 | 100.6 MB/s | 0 |
+| **13.5 MSPS** | 双路 RX（4ch） | **108.0 MB/s** | 1 GiB / 128 块 | **104.3 MB/s** | **0** |
+| 14.0 MSPS | 双路 RX（4ch） | 112.0 MB/s | 1 GiB / 128 块 | 105.2 MB/s | **50** |
+
+结论：在当前千兆网口直连环境下，单路与双路均在 **108 MB/s（864 Mbps）** 有效数据率处达到零断档极限（单路 **27.0 MSPS**、双路 **13.5 MSPS**），继续提升至 112 MB/s 时触及约 105–106 MB/s 的 TCP 实测上限并持续丢样。
+
 ## 1.3.0 整卡验证（刷卡后，2026-11-07）
 
 固件 v2026.11.07.2（`ce7921c`，`SDK_CMD_1.2_20261107_SYNC`），bitstream sha256 `fda1b3ad2b49…`（`bit-fda1b3ad2b49`）。镜像 sha256 为 `90de0018c136e8f73c2f3527ab128af90160fa40fab33368aef26a4fd4eadab6`，写卡后整卡读回逐字节一致。PC：Windows 11，OCH 0.7.0，libiio 0.24，网线直连 192.168.2.1，USB3，未接外部参考。

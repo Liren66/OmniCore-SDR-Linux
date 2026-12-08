@@ -105,19 +105,24 @@ def legend(svg, x, y, items):
 # ---------------------------------------------------------------- charts
 
 def throughput():
-    s = Svg(760, 310, "libiio RX 吞吐：1.1.0 vs 1.2.0",
+    s = Svg(760, 380, "libiio RX 吞吐：1.1.0 vs 1.2.0 vs 1.4.3",
             "Grouped bars. 1.1.0 (splice proxy): single RX 56.7 MB/s, dual RX 59.4 MB/s. "
-            "1.2.0 (zero-copy): single RX 72.2 MB/s, dual RX 79.5 MB/s. Gigabit Ethernet payload limit about 117 MB/s.")
+            "1.2.0 (zero-copy): single RX 72.2 MB/s, dual RX 79.5 MB/s. "
+            "1.4.3 (zero-copy, 1 GiB sustained): single RX 105.1 MB/s, dual RX 104.3 MB/s. Gigabit Ethernet payload limit about 117 MB/s.")
     s.text(24, 34, "libiio 以太网 RX 吞吐（板子 → PC，iio_readdev，-b 1M）", "t")
-    s.text(24, 54, "1.2.0 零拷贝比 1.1.0 代理方案快 27–34%；数据为刷卡后整卡验证的实测值", "st")
+    s.text(24, 54, "零拷贝方案在千兆网口直连下 1 GiB 连续实测可达 104–105 MB/s（1.1.0 代理方案约 57–59 MB/s）", "st")
     legend(s, 24, 84, [("单路 RX（I/Q，2 个通道）", "var(--s1)"), ("双路 RX（I/Q×2，4 个通道）", "var(--s2)")])
     x0, x1, vmax = 190, 700, 120
-    ytop, ybot = 112, 262
+    ytop, ybot = 112, 332
     x_axis(s, x0, x1, ytop, ybot, vmax, 20, unit=" MB/s")
     xl = x0 + (x1 - x0) * 117 / vmax
     s.add('<line x1="%.1f" y1="%d" x2="%.1f" y2="%d" style="stroke:var(--ink2);stroke-width:1.5;stroke-dasharray:4 4"/>' % (xl, ytop, xl, ybot))
     s.text(xl, ytop - 6, "千兆以太网上限 ≈117", "sm", "middle")
-    groups = [("1.1.0", "splice 代理", 56.7, 59.4), ("1.2.0", "零拷贝", 72.2, 79.5)]
+    groups = [
+        ("1.1.0", "splice 代理", 56.7, 59.4),
+        ("1.2.0", "零拷贝（基线）", 72.2, 79.5),
+        ("1.4.3", "零拷贝（1 GiB 实测）", 105.1, 104.3),
+    ]
     bh, gap = 22, 2
     for i, (ver, how, a, b) in enumerate(groups):
         gy = 126 + i * 70
@@ -132,20 +137,31 @@ def throughput():
 
 
 def samplerate():
-    rows = [(15.36, 60.4, 0), (17.5, 68.7, 0), (18.5, 72.6, 0), (20.0, 79.2, 0), (21.0, 82.1, 0), (22.0, 82.5, 158)]
-    s = Svg(760, 372, "单路 RX 连续采集：各采样率能否跟上",
+    rows = [
+        (20.0, 74.1, 0),
+        (22.0, 80.9, 0),
+        (24.0, 87.1, 0),
+        (25.0, 97.5, 0),
+        (26.0, 101.4, 0),
+        (27.0, 105.1, 0),
+        (28.0, 105.7, 184),
+    ]
+    s = Svg(760, 412, "单路 RX 连续采集：各采样率能否跟上（1.4.3 实测）",
             "Bars show the data rate each sample rate needs (4 bytes per complex sample). "
-            "15.36, 17.5, 18.5, 20 and 21 MSPS: 0 gaps over 1 GiB. 22 MSPS: 158 gaps. Measured ceiling about 82 MB/s.")
-    s.text(24, 34, "单路 RX（I/Q）能连续跑多快", "t")
-    s.text(24, 54, "每个采样率连续抓 1 GiB（约 13 s，20 MSPS 另跑 2 GiB），检查 DMA 块之间有没有断档；实测吞吐上限约 82 MB/s", "st")
-    x0, x1, vmax = 120, 540, 100
-    ytop, ybot = 84, 330
+            "20 to 27 MSPS: 0 gaps (25-27 MSPS over 1 GiB, 20-24 MSPS over 256 MiB). 28 MSPS: 184 gaps over 1 GiB. Measured ceiling about 105.7 MB/s.")
+    s.text(24, 34, "单路 RX（I/Q）能连续跑多快（1.4.3 实测）", "t")
+    s.text(24, 54, "25–28 MSPS 连续抓 1 GiB（256 块，约 10 s），20–24 MSPS 抓 256 MiB（64 块）；实测吞吐上限约 105.7 MB/s", "st")
+    x0, x1, vmax = 120, 540, 120
+    ytop, ybot = 88, 370
     x_axis(s, x0, x1, ytop, ybot, vmax, 20, unit=" MB/s")
+    xl = x0 + (x1 - x0) * 117 / vmax
+    s.add('<line x1="%.1f" y1="%d" x2="%.1f" y2="%d" style="stroke:var(--ink2);stroke-width:1.5;stroke-dasharray:4 4"/>' % (xl, ytop, xl, ybot))
+    s.text(xl - 4, ytop - 6, "千兆上限 ≈117", "sm", "end")
     s.text(x1 + 14, ytop - 4, "所需数据率", "sm")
 
     bh = 26
     for i, (rate, got, gaps) in enumerate(rows):
-        y = 96 + i * 38
+        y = 100 + i * 38
         need = rate * 4
         w = (x1 - x0) * need / vmax
         hbar(s, x0, y, w, bh, "var(--s1)")
@@ -285,8 +301,8 @@ def zerocopy():
     box(s, 790, 74, 90, 62, "PC", ("",))
     arrow(s, [(760, 105), (788, 105)])
     # after
-    s.text(24, 204, "1.2.0", "bt")
-    s.text(24, 222, "约 80 MB/s", "bs")
+    s.text(24, 204, "1.2.0+", "bt")
+    s.text(24, 222, "80–105 MB/s", "bs")
     names2 = [("DMA 块", ("vm_insert_page 映射",)), ("vmsplice", ("页引用进管道",)), ("splice → socket", ("skb 直接引用这些页",)),
               ("网卡 GEM", ("DMA 读同一批页",))]
     for x, (t, sub) in zip(xs, names2):

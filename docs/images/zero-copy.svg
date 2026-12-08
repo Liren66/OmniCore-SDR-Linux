@@ -53,8 +53,8 @@
 <text x="835.0" y="96.0" class="bt" text-anchor="middle" >PC</text>
 <text x="835.0" y="114.0" class="bs" text-anchor="middle" ></text>
 <path d="M760.0,105.0 L788.0,105.0" class="wire" marker-end="url(#ah)"/>
-<text x="24.0" y="204.0" class="bt" text-anchor="start" >1.2.0</text>
-<text x="24.0" y="222.0" class="bs" text-anchor="start" >约 80 MB/s</text>
+<text x="24.0" y="204.0" class="bt" text-anchor="start" >1.2.0+</text>
+<text x="24.0" y="222.0" class="bs" text-anchor="start" >80–105 MB/s</text>
 <rect x="100.0" y="188.0" width="150.0" height="62.0" rx="8" class="hl"/>
 <text x="175.0" y="210.0" class="bt" text-anchor="middle" >DMA 块</text>
 <text x="175.0" y="228.0" class="bs" text-anchor="middle" >vm_insert_page 映射</text>
