@@ -1,11 +1,9 @@
 # OmniCore SDR Linux
 
-[English](README.md) · **简体中文**
+**OmniCore SDR（Zynq-7020 + AD9361 + CH32H417 USB3）的 Linux 系统**：把原来的裸机 SDK 命令固件原样搬到 Linux 用户态运行，USB3/OCH 的使用方式与裸机完全一致，同时多出一条以太网 libiio 通路，可以直接接 SDR++、IIO Oscilloscope、GNU Radio、pyadi-iio、MATLAB 等生态工具。
 
-**OmniCore SDR（Zynq-7020 + AD9361 + CH32H417 USB3）的 Linux 系统**：把原来的裸机 SDK 命令固件原样搬到 Linux 用户态运行，USB3/OCH 的使用方式与裸机完全一致，同时多出一条以太网 libiio 通路，可以直接接 IIO Oscilloscope、GNU Radio、pyadi-iio、MATLAB 等 ADI 生态工具。
-
-- 当前版本 **1.3.1**（2026-11-07），对应固件 [OmniCore-SDR-Firmware v2026.11.07.2](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.11.07.2)（`ce7921c`，`SDK_CMD_1.2_20261107_SYNC`；FPGA `CH32H417_IP` 1.3 + `OC_SYNC_AXI` 1.0），bitstream 与裸机固件相同。
-- **USB 传输为成帧格式，需要 OmniCore Host 0.6.0 及以上；多板同步 `och sync` 需要 0.7.0。** 旧版 OCH（0.5.x 及以前）请继续使用 1.2.2 镜像。
+- 当前版本 **1.4.3**（2026-12-08），对应固件 [OmniCore-SDR-Firmware v2026.12.07](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.07)（`9468bff`，`SDK_CMD_1.3_20261202_HOP`；FPGA `CH32H417_IP` 1.3 `0x01030002` rev16 + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1），bitstream 与裸机固件相同。
+- **USB 传输为成帧格式，需要 OmniCore Host 0.6.0 及以上；多板同步 `och sync` 需要 0.7.0；硬件跳频功能需要 0.9.0+；UHSIF 自动训练 `och uhsif-train` 需要 1.0.1+；8-bit 零直流偏置收发推荐 [OmniCore Host 1.0.3](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.0.3)。** 镜像内置 `iperf3` 便于千兆网口吞吐测试；旧版 OCH（0.5.x 及以前）请继续使用 1.2.2 镜像。
 - 一条命令（Docker）编出整卡镜像：U-Boot 2024.01 + ADI Linux 2023_R2（6.1）+ Debian 12 armhf。
 - 1.3.0 已完成实板刷卡验证（USB3、硬件时间戳、多板同步单板回环、libiio 全部通过），测试结果见下文和 [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md)。
 
@@ -31,10 +29,14 @@
 - **USB3 / OCH 与裸机一致**：omnicored 把 SDK 的 `console_commands/`、`platform_xilinx/`、no-OS AD9361 驱动和 CH32H417_IP 驱动**原样编译**，只替换 Xilinx BSP 头文件（`omnicored/shim/`）：
   `Xil_In32/Out32`→`/dev/mem`，`XSpiPs`→spidev，`XGpioPs`→GPIO 字符设备，`XScuGic`→UIO 中断，`XUartNs550`→8250 tty，`XAdcPs`→内核 xadc。OCH 命令协议、封装、EVT、溢出恢复都与裸机相同，`och` 主机工具无需任何修改。
 - **成帧传输、硬件时间戳与多板同步（1.3.0）**：与裸机固件 v2026.11.07.2 相同。每个 16 KiB USB 块带 16 字节头和 64 位样点时间；外部 / 内部 PPS 对时、定时 RX、定时 TX；多板同步（REF_OUT 菊花链共享 10 MHz、TRIG / AD9361_SYNC、AD9361 MCS、公共时间装载，或公共 10 MHz + PPS）。同步 IP `OC_SYNC_AXI` 由 omnicored 经 `/dev/mem` 访问，用法见 [固件文档](https://github.com/Liren66/OmniCore-SDR-Firmware/blob/main/docs/multi-board-sync.md)。
-- **以太网 libiio**：标准 ADI 内核驱动（ad9361 / cf_axi_adc / cf_axi_dds）+ iiod，端口 30431，mDNS 广播 `_iio._tcp`，主机名 `omnicore-sdr.local`。RX、TX（DDS DMA）都可用。
+- **8-bit RX `IQ8` 对称奇偶舍入（1.4.2）**：同步固件 v2026.12.07（`CH32H417_IP` 1.3 `0x01030002` rev16），将 8-bit 接收 12→8 压缩由直接截断 `[11:4]` 改为饱和奇偶舍入（`round12to8`），消除约 `-45 dBFS`（`+30 dB`）的虚假 0 Hz 直流尖峰；配合 OmniCore Host 1.0.3 可实现 8-bit 全双工收发零直流偏置。
+- **UHSIF `IDELAYE2` 校准与逐位自动训练（1.4.1）**：同步固件 v2026.12.03.1（`CH32H417_IP` 1.3 `0x01030002`），全 38 路 CH32H417 UHSIF 输入接入 200 MHz `IDELAYCTRL` 校准 `IDELAYE2`（消除 `ZHOLD_DELAY`），支持运行时全局及逐位 `IDELAYE2` 自动训练与硬件 RX PRBS-32 校验（`uhsif_train=1`，默认保持抽头 `24`）；`omnicored` 在训练期间阻止 `libiio` 抢占。
+- **硬件高速跳频与默认关闭 FIR（1.4.0）**：集成固件 v2026.12.02 的 `OC_HOP_ENGINE_AXI` v1.1（`0x43C40000`，由 omnicored 经 `/dev/mem` 访问）及 `sdr_hop` 命令，支持 70 MHz–6 GHz 样点精确同步跳频（单向最高 20,000 跳/秒、双向 FDD 最高 10,000 跳/秒，支持不停流热切换）；启动时默认关闭 AD9361 内部可编程 FIR，并在硬件跳频占用 PL SPI MUX 期间阻止 libiio 抢占。
+- **以太网工具内置 `iperf3`**：支持直接运行 `iperf3 -s` / `iperf3 -c` 排查千兆以太网链路吞吐。
+- **以太网 libiio**：标准 ADI 内核驱动（ad9361 / cf_axi_adc / cf_axi_dds）+ iiod，端口 30431，mDNS 广播 `_iio._tcp`（主机名 `omnicore-sdr.local`），`/etc/libiio.ini` 上报 `hw_model = OmniCore SDR` 与每卡唯一 `hw_serial`（`iio_info -s` 与 SDR++ 可直接自动识别为 `OmniCore SDR`）。RX、TX（DDS DMA）都可用。
 - **同一颗 AD9361 自动仲裁**：上电默认 USB 模式；USB 空闲时 libiio 连接自动接管；任何 OCH 命令都能把 AD9361 收回来。
-- **整卡镜像**：SD 卡启动，首次启动自动把 rootfs 扩展到整卡、生成 SSH 主机密钥和固定 MAC。
-- **可追溯**：固件提交、bitstream sha256、构建日期写进 `/etc/omnicore-sdr-release`，`omnicored -V` 报告 `bitstream bit-<sha256 前 12 位>`；`system_info?` 与裸机一致，报告 `fpga=CH32H417_IP_0x01030001`。
+- **整卡镜像**：SD 卡启动，首次启动自动把 rootfs 扩展到整卡、生成 SSH 主机密钥、固定 MAC 和唯一 libiio 序列号。
+- **可追溯**：固件提交、bitstream sha256、构建日期写进 `/etc/omnicore-sdr-release`，`omnicored -V` 报告 `bitstream bit-<sha256 前 12 位>`；`system_info?` 与裸机一致，报告 `fpga=CH32H417_IP_0x01030002`。
 
 ## 特色功能
 
@@ -75,12 +77,12 @@
 
 ## 性能一览
 
-| 项目 | 实测（1.3.0，另注明的为 1.2.0） |
+| 项目 | 实测（1.4.3 复测，其余来自 1.3.0 / 1.2.0） |
 |---|---|
 | USB3（OCH bench，30 s，与裸机相同） | 2T2R 12 bit 44 MSPS、1T2R 58.5 MSPS、2T1R 58 MSPS、2RX 61.44 MSPS、2T2R 8 bit 61.44 MSPS；0 故障 |
-| libiio RX 吞吐（以太网） | 单路 RX（2 通道）72–78 MB/s；双路 RX（4 通道）89–101 MB/s |
-| **libiio 单路 RX 连续采样率** | **20 MSPS 稳定**（1.3.0：1 GiB 连续 0 断档；1.2.0：2 GiB）；21 MSPS 也能连续但已贴近上限；22 MSPS 跟不上（1.2.0） |
-| libiio 双路 RX 连续采样率 | 10 MSPS（0 断档） |
+| libiio RX 吞吐（以太网，1.4.3） | `iio_throughput` 32M 样点：单路 85.6–90.5 MB/s、双路 96.8–100.4 MB/s；1 GiB 连续采集最高 **105.1 MB/s** |
+| **libiio 单路 RX 连续采样率（1.4.3）** | **27.0 MSPS 稳定**（1 GiB / 256 块连续 0 断档，实测 105.1 MB/s）；28.0 MSPS 出现 184 次断档（吞吐封顶 105.7 MB/s） |
+| **libiio 双路 RX 连续采样率（1.4.3）** | **13.5 MSPS 稳定**（1 GiB / 128 块连续 0 断档，实测 104.3 MB/s）；14.0 MSPS 出现 50 次断档（105.2 MB/s） |
 | libiio 接管 / OCH 抢回 | 约 2.3 s / 1.4 s（1.2.0：2.0 s / 1.4–2.1 s） |
 | 重启到可用 | OCH 16.4 s，ping 32.4 s，SSH 33.1 s，libiio 39.1 s |
 
@@ -88,8 +90,8 @@
 
 ![单路采样率](docs/images/samplerate.svg)
 
-> libiio 的样点在 IIO DMA 里每个 I/Q 分量占 16 bit（每个复样点 4 字节），所以以太网上单路最多约 20 MSPS、双路约 10 MSPS。需要满速率（61.44 MSPS、2×2）时请走 USB3。
-> 吞吐和 PC 端也有关系（以上为 Windows 11 + Intel I219 千兆网卡实测）。
+> libiio 的样点在 IIO DMA 里每个 I/Q 分量占 16 bit（单路复样点 4 字节、双路 8 字节），千兆以太网有效负载上限约 108 MB/s（864 Mbps），因此单路连续无丢样上限约 **27 MSPS**、双路约 **13.5 MSPS**（SDR++ 等实时解调软件因缓冲区较小建议日常使用 20–25 MSPS）。需要满速率（61.44 MSPS、2×2）时请走 USB3。
+> 吞吐与 PC 端网卡及 libiio 版本有关（1.4.3 数据为 Windows 11 + 千兆网卡 + libiio 0.26 实测；1.2.0 基线为 Windows 11 + Intel I219 + libiio 0.24）。
 
 ![CPU 负载](docs/images/cpu-load.svg)
 
@@ -115,8 +117,6 @@ Windows 用 balenaEtcher 或 Rufus 直接选 `.img.xz` 写入即可，不用先�
 启动串口会显示与 OCH 相同的 **OmniCore SDR** ASCII 标识，串口登录提示也会显示。SSH 连接认证前显示一行版本；登录后以**蓝色**显示 OmniCore SDR 标识，并附版本、固件和内核信息。
 
 > 认证前的 SSH 横幅不加颜色：Linux / macOS 的 OpenSSH 客户端会把其中的控制字符转义成 `\033[...` 文本。登录后的 `/etc/motd` 原样输出，所有客户端都能显示颜色。
-
-<p align="center"><img src="docs/images/ssh-login.png" width="640" alt="SSH 登录：认证前一行版本，登录后蓝色 OmniCore SDR 标识"></p>
 
 首次启动会多花约 16 s（扩展 rootfs、生成 SSH 主机密钥和固定 MAC），OCH 不受影响。重新刷卡后 SSH 主机密钥会变，PC 端需先删除旧记录（`ssh-keygen -R 192.168.2.1`）。
 
@@ -241,7 +241,7 @@ cd omnicore-linux
 
 ## 测试结果
 
-全部在实板上测得（PC：Windows 11，libiio 0.24），1.3.0 为刷卡后整卡验证（OCH 0.7.0）；首次启动数据来自 1.2.0（OCH 0.4.8）。详细数据、测试方法和历次结果见 **[docs/TEST_RESULTS.md](docs/TEST_RESULTS.md)**，测试脚本在 [tests/](tests/)。
+全部在实板上测得：libiio 吞吐、连续采样率与设备发现于 **1.4.3**（Windows 11，libiio 0.26）复测；整卡 USB/时间基准/多板同步验证来自 1.3.0（OCH 0.7.0）；首次启动数据来自 1.2.0（OCH 0.4.8）。详细数据、测试方法和历次结果见 **[docs/TEST_RESULTS.md](docs/TEST_RESULTS.md)**，测试脚本在 [tests/](tests/)。
 
 | 项目 | 结果 |
 |---|---|
@@ -253,7 +253,9 @@ cd omnicore-linux
 | 硬件时间戳 / 多板同步单板回环 | `hw_timestamp_test` 通过；`och sync --loopback --no-mcs` 时间装载与间隔精确 |
 | libiio 接管 / OCH 抢回 | 2.02–2.06 s / 1.38–2.03 s |
 | USB 推流时连 libiio | 拒绝，错误码 16（EBUSY），推流不受影响 |
-| libiio 吞吐 | 单路 RX 72–74 MB/s，双路 RX 75–81 MB/s |
+| libiio 吞吐（1.4.3） | 单路 RX（2 通道）85.6–90.5 MB/s（1 GiB 连续 **105.1 MB/s**）；双路 RX（4 通道）96.8–100.4 MB/s（1 GiB 连续 **104.3 MB/s**） |
+| libiio 连续零断档采样率（1.4.3，1 GiB） | 单路 RX **27.0 MSPS**（0 断档，28.0 MSPS 断档 184 次）；双路 RX **13.5 MSPS**（0 断档，14.0 MSPS 断档 50 次） |
+| libiio 自动发现（1.4.3） | `iio_info -s` 输出 `192.168.2.1 (OmniCore SDR), serial=<sn> [ip:omnicore-sdr.local]`，SDR++ 自动识别 |
 | 数据完整性（TX→RX 数字回环计数器，逐样点） | 0 错误 |
 | IIO TX 双音回环 | 通过 |
 | 10 轮切换长测（接管 → 采集 → OCH 抢回 → 自检 → USB 推流） | 10/10 通过（接管 2.01–2.06 s，OCH 抢回 1.83–2.06 s） |
@@ -306,6 +308,10 @@ docs/                      测试结果、图片（docs/images/make_figures.py �
 
 | 版本 | 内容 |
 |---|---|
+| 1.4.3 | 新增 `/etc/libiio.ini` 上下文属性（`hw_model = OmniCore SDR`、`fw_version = v1.4.3` 及首次启动生成的每卡唯一 `hw_serial`），使 `iio_info -s` 输出 `<ip> (OmniCore SDR), serial=<sn>`，完善 SDR++ 等上位机自动发现识别 |
+| 1.4.2 | 跟进固件 v2026.12.07（`9468bff`，`CH32H417_IP` 1.3 `0x01030002` rev16）：RX `IQ8` 由 `[11:4]` 直接截断改为饱和奇偶舍入（`round12to8`），根除 8-bit 接收约 `-45 dBFS` 虚假 0 Hz 直流尖峰；8-bit 收发零偏置需配合 OCH 1.0.3+ |
+| 1.4.1 | 跟进固件 v2026.12.03.1（`c74f44d`，`CH32H417_IP` 1.3 `0x01030002`）：CH32H417 UHSIF 全 38 路 `IDELAYE2` 实时校准（消除 `ZHOLD_DELAY`）、逐位 `IDELAYE2` 运行时自动训练与硬件 RX PRBS-32 校验（`uhsif_train=1`）；`omnicored` 训练期防抢占；`och uhsif-train` 需 OCH 1.0.1+ |
+| 1.4.0 | 跟进固件 v2026.12.02（`SDK_CMD_1.3_20261202_HOP`）：新增 `OC_HOP_ENGINE_AXI` 1.1 硬件超宽带高速跳频（10k/20k 跳/秒 + 在线热切换）、上电默认关闭 AD9361 FIR；rootfs 预装 `iperf3`；硬件跳频需 OCH 0.9.0+（推荐 0.9.1） |
 | 1.3.1 | SSH 登录后以蓝色显示 OmniCore SDR 标识；认证前横幅改为一行版本（兼容 Linux / macOS 客户端） |
 | 1.3.0 | 跟进固件 v2026.11.07.2：成帧 USB 传输、硬件时间戳、事件合并、多板同步（`OC_SYNC_AXI`）；设备树开启 AD9361 CLK_OUT（与 `board_config.c` 一致）；需要 OCH 0.6.0+ |
 | 1.2.2 | 统一登录账号为 `OmniCore` / `root`（UID 0）；关闭旧 root 登录并移除旧普通用户；保留开机和 SSH 标识 |
