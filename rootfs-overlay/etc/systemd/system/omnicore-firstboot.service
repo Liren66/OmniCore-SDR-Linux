@@ -1,7 +1,7 @@
 [Unit]
-Description=OmniCore first boot: grow rootfs, SSH host keys, stable MAC
+Description=OmniCore first boot: grow rootfs, SSH host keys, stable MAC and IIO serial
 ConditionPathExists=!/etc/omnicore/.firstboot-done
-Before=ssh.service dhcpcd.service
+Before=ssh.service dhcpcd.service avahi-daemon.service
 After=local-fs.target
 
 [Service]

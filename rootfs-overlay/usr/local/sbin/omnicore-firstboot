@@ -12,4 +12,9 @@ if [ ! -f /etc/systemd/network/10-eth0-mac.link ]; then
     ip link set eth0 address "$mac" 2>/dev/null || true
     ip link set eth0 up 2>/dev/null || true
 fi
+# Persistent unique libiio hw_serial per SD card for SDR++ / multi-board discovery.
+if [ -f /etc/libiio.ini ] && grep -q '^hw_serial = OMNICORE00000000$' /etc/libiio.ini; then
+    sn="OMNICORE$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n' | tr 'a-f' 'A-F')"
+    sed -i "s/^hw_serial = .*/hw_serial = $sn/" /etc/libiio.ini
+fi
 touch /etc/omnicore/.firstboot-done

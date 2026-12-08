@@ -25,6 +25,17 @@ UBOOT="U-Boot 2024.01-OmniCore-SDR"
 BASE="Debian GNU/Linux 12 (bookworm)"
 END_RELEASE
 
+# libiio context attributes read by local_create_context() in libiio.so.0 (iiod).
+# libiio DNS-SD formats scan entries as "<ip> (<hw_model>), serial=<hw_serial>",
+# matching SDR++ (plutosdr_source), SoapyPlutoSDR, IIO Oscilloscope and pyadi-iio.
+# omnicore-firstboot replaces OMNICORE00000000 with a persistent per-card serial.
+cat > "$R/etc/libiio.ini" <<END_LIBIIO
+[Context Attributes]
+hw_model = OmniCore SDR
+hw_serial = OMNICORE00000000
+fw_version = v${OMNICORE_VERSION}
+END_LIBIIO
+
 # /etc/os-release is a symlink into base-files; replace it with a branded copy
 # (ID=debian is kept so apt and tools still recognise the base system).
 sed -e "s|^PRETTY_NAME=.*|PRETTY_NAME=\"${NAME_VER} (Debian 12 bookworm)\"|" \

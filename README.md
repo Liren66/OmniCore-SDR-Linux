@@ -1,8 +1,8 @@
 # OmniCore SDR Linux
 
-**OmniCore SDR（Zynq-7020 + AD9361 + CH32H417 USB3）的 Linux 系统**：把原来的裸机 SDK 命令固件原样搬到 Linux 用户态运行，USB3/OCH 的使用方式与裸机完全一致，同时多出一条以太网 libiio 通路，可以直接接 IIO Oscilloscope、GNU Radio、pyadi-iio、MATLAB 等 ADI 生态工具。
+**OmniCore SDR（Zynq-7020 + AD9361 + CH32H417 USB3）的 Linux 系统**：把原来的裸机 SDK 命令固件原样搬到 Linux 用户态运行，USB3/OCH 的使用方式与裸机完全一致，同时多出一条以太网 libiio 通路，可以直接接 SDR++、IIO Oscilloscope、GNU Radio、pyadi-iio、MATLAB 等生态工具。
 
-- 当前版本 **1.4.2**（2026-12-08），对应固件 [OmniCore-SDR-Firmware v2026.12.07](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.07)（`9468bff`，`SDK_CMD_1.3_20261202_HOP`；FPGA `CH32H417_IP` 1.3 `0x01030002` rev16 + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1），bitstream 与裸机固件相同。
+- 当前版本 **1.4.3**（2026-12-08），对应固件 [OmniCore-SDR-Firmware v2026.12.07](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.07)（`9468bff`，`SDK_CMD_1.3_20261202_HOP`；FPGA `CH32H417_IP` 1.3 `0x01030002` rev16 + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1），bitstream 与裸机固件相同。
 - **USB 传输为成帧格式，需要 OmniCore Host 0.6.0 及以上；多板同步 `och sync` 需要 0.7.0；硬件跳频功能需要 0.9.0+；UHSIF 自动训练 `och uhsif-train` 需要 1.0.1+；8-bit 零直流偏置收发推荐 [OmniCore Host 1.0.3](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.0.3)。** 镜像内置 `iperf3` 便于千兆网口吞吐测试；旧版 OCH（0.5.x 及以前）请继续使用 1.2.2 镜像。
 - 一条命令（Docker）编出整卡镜像：U-Boot 2024.01 + ADI Linux 2023_R2（6.1）+ Debian 12 armhf。
 - 1.3.0 已完成实板刷卡验证（USB3、硬件时间戳、多板同步单板回环、libiio 全部通过），测试结果见下文和 [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md)。
@@ -33,9 +33,9 @@
 - **UHSIF `IDELAYE2` 校准与逐位自动训练（1.4.1）**：同步固件 v2026.12.03.1（`CH32H417_IP` 1.3 `0x01030002`），全 38 路 CH32H417 UHSIF 输入接入 200 MHz `IDELAYCTRL` 校准 `IDELAYE2`（消除 `ZHOLD_DELAY`），支持运行时全局及逐位 `IDELAYE2` 自动训练与硬件 RX PRBS-32 校验（`uhsif_train=1`，默认保持抽头 `24`）；`omnicored` 在训练期间阻止 `libiio` 抢占。
 - **硬件高速跳频与默认关闭 FIR（1.4.0）**：集成固件 v2026.12.02 的 `OC_HOP_ENGINE_AXI` v1.1（`0x43C40000`，由 omnicored 经 `/dev/mem` 访问）及 `sdr_hop` 命令，支持 70 MHz–6 GHz 样点精确同步跳频（单向最高 20,000 跳/秒、双向 FDD 最高 10,000 跳/秒，支持不停流热切换）；启动时默认关闭 AD9361 内部可编程 FIR，并在硬件跳频占用 PL SPI MUX 期间阻止 libiio 抢占。
 - **以太网工具内置 `iperf3`**：支持直接运行 `iperf3 -s` / `iperf3 -c` 排查千兆以太网链路吞吐。
-- **以太网 libiio**：标准 ADI 内核驱动（ad9361 / cf_axi_adc / cf_axi_dds）+ iiod，端口 30431，mDNS 广播 `_iio._tcp`，主机名 `omnicore-sdr.local`。RX、TX（DDS DMA）都可用。
+- **以太网 libiio**：标准 ADI 内核驱动（ad9361 / cf_axi_adc / cf_axi_dds）+ iiod，端口 30431，mDNS 广播 `_iio._tcp`（主机名 `omnicore-sdr.local`），`/etc/libiio.ini` 上报 `hw_model = OmniCore SDR` 与每卡唯一 `hw_serial`（`iio_info -s` 与 SDR++ 可直接自动识别为 `OmniCore SDR`）。RX、TX（DDS DMA）都可用。
 - **同一颗 AD9361 自动仲裁**：上电默认 USB 模式；USB 空闲时 libiio 连接自动接管；任何 OCH 命令都能把 AD9361 收回来。
-- **整卡镜像**：SD 卡启动，首次启动自动把 rootfs 扩展到整卡、生成 SSH 主机密钥和固定 MAC。
+- **整卡镜像**：SD 卡启动，首次启动自动把 rootfs 扩展到整卡、生成 SSH 主机密钥、固定 MAC 和唯一 libiio 序列号。
 - **可追溯**：固件提交、bitstream sha256、构建日期写进 `/etc/omnicore-sdr-release`，`omnicored -V` 报告 `bitstream bit-<sha256 前 12 位>`；`system_info?` 与裸机一致，报告 `fpga=CH32H417_IP_0x01030002`。
 
 ## 特色功能
@@ -306,6 +306,7 @@ docs/                      测试结果、图片（docs/images/make_figures.py �
 
 | 版本 | 内容 |
 |---|---|
+| 1.4.3 | 新增 `/etc/libiio.ini` 上下文属性（`hw_model = OmniCore SDR`、`fw_version = v1.4.3` 及首次启动生成的每卡唯一 `hw_serial`），使 `iio_info -s` 输出 `<ip> (OmniCore SDR), serial=<sn>`，完善 SDR++ 等上位机自动发现识别 |
 | 1.4.2 | 跟进固件 v2026.12.07（`9468bff`，`CH32H417_IP` 1.3 `0x01030002` rev16）：RX `IQ8` 由 `[11:4]` 直接截断改为饱和奇偶舍入（`round12to8`），根除 8-bit 接收约 `-45 dBFS` 虚假 0 Hz 直流尖峰；8-bit 收发零偏置需配合 OCH 1.0.3+ |
 | 1.4.1 | 跟进固件 v2026.12.03.1（`c74f44d`，`CH32H417_IP` 1.3 `0x01030002`）：CH32H417 UHSIF 全 38 路 `IDELAYE2` 实时校准（消除 `ZHOLD_DELAY`）、逐位 `IDELAYE2` 运行时自动训练与硬件 RX PRBS-32 校验（`uhsif_train=1`）；`omnicored` 训练期防抢占；`och uhsif-train` 需 OCH 1.0.1+ |
 | 1.4.0 | 跟进固件 v2026.12.02（`SDK_CMD_1.3_20261202_HOP`）：新增 `OC_HOP_ENGINE_AXI` 1.1 硬件超宽带高速跳频（10k/20k 跳/秒 + 在线热切换）、上电默认关闭 AD9361 FIR；rootfs 预装 `iperf3`；硬件跳频需 OCH 0.9.0+（推荐 0.9.1） |
