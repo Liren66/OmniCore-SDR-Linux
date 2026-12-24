@@ -2,8 +2,8 @@
 
 **OmniCore SDR（Zynq-7020 + AD9361 + CH32H417 USB3）的 Linux 系统**：把原来的裸机 SDK 命令固件原样搬到 Linux 用户态运行，USB3/OCH 的使用方式与裸机完全一致，同时多出一条以太网 libiio 通路，可以直接接 SDR++、IIO Oscilloscope、GNU Radio、pyadi-iio、MATLAB 等生态工具。
 
-- 当前版本 **1.5.0**（2026-12-25），对应固件 [OmniCore-SDR-Firmware v2026.12.25](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.25)（`4af2d43`，`SDK_CMD_1.4_20261225_OC122_IQ8ALL`；FPGA `CH32H417_IP` 1.3 `0x01030003` + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1），bitstream 与裸机固件相同。
-- **USB 传输为成帧格式，需要 OmniCore Host 0.6.0 及以上；多板同步 `och sync` 需要 0.7.0；硬件跳频功能需要 0.9.0+；UHSIF 自动训练 `och uhsif-train` 需要 1.0.1+；8-bit 零直流偏置收发推荐 1.0.3+；全模式 8-bit USB IQ 与 122.88 MSPS 1R1T 超频需要 [OmniCore Host 1.1.0](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.1.0)。** 镜像内置 `iperf3` 便于千兆网口吞吐测试；旧版 OCH（0.5.x 及以前）请继续使用 1.2.2 镜像。
+- 当前版本 **1.5.1**（2026-12-25），对应固件 [OmniCore-SDR-Firmware v2026.12.25.1](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.25.1)（`74324ab`，`SDK_CMD_1.4_20261225_OC122_IQ8ALL`；FPGA `CH32H417_IP` 1.3 `0x01030003` + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1），bitstream 与裸机固件相同。
+- **USB 传输为成帧格式，需要 OmniCore Host 0.6.0 及以上；多板同步 `och sync` 需要 0.7.0；硬件跳频功能需要 0.9.0+；UHSIF 自动训练 `och uhsif-train` 需要 1.0.1+；8-bit 零直流偏置收发推荐 1.0.3+；全模式 8-bit USB IQ 与 122.88 MSPS 1R1T 超频需要 1.1.0+（超频宽带 BBF 顺序修复推荐 [OmniCore Host 1.1.1](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.1.1)）。** 镜像内置 `iperf3` 便于千兆网口吞吐测试；旧版 OCH（0.5.x 及以前）请继续使用 1.2.2 镜像。
 - 一条命令（Docker）编出整卡镜像：U-Boot 2024.01 + ADI Linux 2023_R2（6.1）+ Debian 12 armhf。
 - 1.3.0 已完成实板刷卡验证（USB3、硬件时间戳、多板同步单板回环、libiio 全部通过），测试结果见下文和 [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md)。
 
@@ -102,11 +102,11 @@
 
 ### 1. 刷卡
 
-现成镜像在 [Releases](../../releases) 里：`omnicore-sdr-1.5.0-sd.img.xz`（约 78 MB，解压后 866 MiB，首次启动自动扩展到整卡），≥ 2 GB 的 SD 卡即可。
+现成镜像在 [Releases](../../releases) 里：`omnicore-sdr-1.5.1-sd.img.xz`（约 78 MB，解压后 866 MiB，首次启动自动扩展到整卡），≥ 2 GB 的 SD 卡即可。
 
 ```bash
-sha256sum -c omnicore-sdr-1.5.0-sd.img.xz.sha256
-xz -dc omnicore-sdr-1.5.0-sd.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress
+sha256sum -c omnicore-sdr-1.5.1-sd.img.xz.sha256
+xz -dc omnicore-sdr-1.5.1-sd.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress
 ```
 
 Windows 用 balenaEtcher 或 Rufus 直接选 `.img.xz` 写入即可，不用先解压。自己编译的镜像在 `out/omnicore-sdr-sd.img`。
@@ -309,6 +309,7 @@ docs/                      测试结果、图片（docs/images/make_figures.py �
 
 | 版本 | 内容 |
 |---|---|
+| 1.5.1 | 跟进固件 v2026.12.25.1（`74324ab`，位流不变）：修复 `122.88 MSPS` 超频下 `rx/tx_rf_bandwidth=`、`TX_QUAD_CAL` 与 `digital_self_test!` 期间宽带模拟 BBF / TIA / TX 二级滤波器与 `0x3F6=0x03` 保持，推荐配合 OCH 1.1.1 |
 | 1.5.0 | 跟进固件 v2026.12.25（`4af2d43`，`CH32H417_IP` 1.3 `0x01030003` + `SDK_CMD_1.4_20261225_OC122_IQ8ALL`）：全模式 8-bit USB IQ（`iq8_all_modes=1`，单通道 FIFO 深化至 `4096×96`）与 AD9361 122.88 MSPS `1R1T` LVDS DDR 超频（`overclock_122m=1`），需配合 OCH 1.1.0+ |
 | 1.4.3 | 新增 `/etc/libiio.ini` 上下文属性（`hw_model = OmniCore SDR`、`fw_version = v1.4.3` 及首次启动生成的每卡唯一 `hw_serial`），使 `iio_info -s` 输出 `<ip> (OmniCore SDR), serial=<sn>`，完善 SDR++ 等上位机自动发现识别 |
 | 1.4.2 | 跟进固件 v2026.12.07（`9468bff`，`CH32H417_IP` 1.3 `0x01030002` rev16）：RX `IQ8` 由 `[11:4]` 直接截断改为饱和奇偶舍入（`round12to8`），根除 8-bit 接收约 `-45 dBFS` 虚假 0 Hz 直流尖峰；8-bit 收发零偏置需配合 OCH 1.0.3+ |
