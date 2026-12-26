@@ -2,8 +2,8 @@
 
 **OmniCore SDR（Zynq-7020 + AD9361 + CH32H417 USB3）的 Linux 系统**：把原来的裸机 SDK 命令固件原样搬到 Linux 用户态运行，USB3/OCH 的使用方式与裸机完全一致，同时多出一条以太网 libiio 通路，可以直接接 SDR++、IIO Oscilloscope、GNU Radio、pyadi-iio、MATLAB 等生态工具。
 
-- 当前版本 **1.5.1**（2026-12-25），对应固件 [OmniCore-SDR-Firmware v2026.12.25.1](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.25.1)（`74324ab`，`SDK_CMD_1.4_20261225_OC122_IQ8ALL`；FPGA `CH32H417_IP` 1.3 `0x01030003` + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1），bitstream 与裸机固件相同。
-- **USB 传输为成帧格式，需要 OmniCore Host 0.6.0 及以上；多板同步 `och sync` 需要 0.7.0；硬件跳频功能需要 0.9.0+；UHSIF 自动训练 `och uhsif-train` 需要 1.0.1+；8-bit 零直流偏置收发推荐 1.0.3+；全模式 8-bit USB IQ 与 122.88 MSPS 1R1T 超频需要 1.1.0+（超频宽带 BBF 顺序修复推荐 [OmniCore Host 1.1.1](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.1.1)）。** 镜像内置 `iperf3` 便于千兆网口吞吐测试；旧版 OCH（0.5.x 及以前）请继续使用 1.2.2 镜像。
+- 当前版本 **1.5.2**（2026-12-26），对应固件 [OmniCore-SDR-Firmware v2026.12.26](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.26)（`de619bf`，`SDK_CMD_1.4_20261225_OC122_IQ8ALL`；FPGA `CH32H417_IP` 1.3 `0x01030003` + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1），bitstream 与裸机固件相同；`omnicored` USB 3.0 模式拓展 AD9361 内部 LO 至 **`47 MHz – 6.2 GHz`**（含 RFPLL 修复；以太网 libiio 模式仍使用 ADI 主线 `ad9361` 驱动 `70 MHz – 6 GHz`）。
+- **USB 传输为成帧格式，需要 OmniCore Host 0.6.0 及以上；多板同步 `och sync` 需要 0.7.0；硬件跳频功能需要 0.9.0+；UHSIF 自动训练 `och uhsif-train` 需要 1.0.1+；8-bit 零直流偏置收发推荐 1.0.3+；全模式 8-bit USB IQ 与 122.88 MSPS 1R1T 超频需要 1.1.0+（`1.1.1+` 修复超频宽带 BBF 顺序；`47 MHz – 6.2 GHz` 内部 LO 需 [OmniCore Host 1.1.2](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.1.2)）。** 镜像内置 `iperf3` 便于千兆网口吞吐测试；旧版 OCH（0.5.x 及以前）请继续使用 1.2.2 镜像。
 - 一条命令（Docker）编出整卡镜像：U-Boot 2024.01 + ADI Linux 2023_R2（6.1）+ Debian 12 armhf。
 - 1.3.0 已完成实板刷卡验证（USB3、硬件时间戳、多板同步单板回环、libiio 全部通过），测试结果见下文和 [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md)。
 
