@@ -2,7 +2,7 @@
 
 **OmniCore SDR（Zynq-7020 + AD9361 + CH32H417 USB3）的 Linux 系统**：把原来的裸机 SDK 命令固件原样搬到 Linux 用户态运行，USB3/OCH 的使用方式与裸机完全一致，同时多出一条以太网 libiio 通路，可以直接接 SDR++、IIO Oscilloscope、GNU Radio、pyadi-iio、MATLAB 等生态工具。
 
-- 当前版本 **1.5.2**（2026-12-26），对应固件 [OmniCore-SDR-Firmware v2026.12.26](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.26)（`de619bf`，`SDK_CMD_1.4_20261225_OC122_IQ8ALL`；FPGA `CH32H417_IP` 1.3 `0x01030003` + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1），bitstream 与裸机固件相同；`omnicored` USB 3.0 模式拓展 AD9361 内部 LO 至 **`47 MHz – 6.2 GHz`**（含 RFPLL 修复；以太网 libiio 模式仍使用 ADI 主线 `ad9361` 驱动 `70 MHz – 6 GHz`）。
+- 当前版本 **1.6.0**（2026-12-29），对应固件 [OmniCore-SDR-Firmware v2026.12.29](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.29)（`a9270f4`，`bit-9f77092d32c6`，`SDK_CMD_1.4_20261225_OC122_IQ8ALL`；FPGA `CH32H417_IP` 1.3 `0x01030003` + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1 + `axi_ad9361` 硬件双门控 IQ8），bitstream 与裸机固件相同；**以太网 `libiio` 新增 8-bit IQ 模式**（`iq_mode` sysfs `16bit`/`8bit`，千兆网口连续零断档采样率达 **1R 50.0 MSPS / 2R 25.0 MSPS**），并将 Linux 内核 `ad9361` 驱动的**内部本振范围拓展至 `47 MHz – 6.2 GHz`**（与 USB 3.0 `omnicored` 模式一致，移植 `v2026.12.26` 全部 4 项 RFPLL 修复）。
 - **USB 传输为成帧格式，需要 OmniCore Host 0.6.0 及以上；多板同步 `och sync` 需要 0.7.0；硬件跳频功能需要 0.9.0+；UHSIF 自动训练 `och uhsif-train` 需要 1.0.1+；8-bit 零直流偏置收发推荐 1.0.3+；全模式 8-bit USB IQ 与 122.88 MSPS 1R1T 超频需要 1.1.0+（`1.1.1+` 修复超频宽带 BBF 顺序；`47 MHz – 6.2 GHz` 内部 LO 需 [OmniCore Host 1.1.2](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.1.2)）。** 镜像内置 `iperf3` 便于千兆网口吞吐测试；旧版 OCH（0.5.x 及以前）请继续使用 1.2.2 镜像。
 - 一条命令（Docker）编出整卡镜像：U-Boot 2024.01 + ADI Linux 2023_R2（6.1）+ Debian 12 armhf。
 - 1.3.0 已完成实板刷卡验证（USB3、硬件时间戳、多板同步单板回环、libiio 全部通过），测试结果见下文和 [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md)。
@@ -29,6 +29,7 @@
 - **USB3 / OCH 与裸机一致**：omnicored 把 SDK 的 `console_commands/`、`platform_xilinx/`、no-OS AD9361 驱动和 CH32H417_IP 驱动**原样编译**，只替换 Xilinx BSP 头文件（`omnicored/shim/`）：
   `Xil_In32/Out32`→`/dev/mem`，`XSpiPs`→spidev，`XGpioPs`→GPIO 字符设备，`XScuGic`→UIO 中断，`XUartNs550`→8250 tty，`XAdcPs`→内核 xadc。OCH 命令协议、封装、EVT、溢出恢复都与裸机相同，`och` 主机工具无需任何修改。
 - **成帧传输、硬件时间戳与多板同步（1.3.0）**：与裸机固件 v2026.11.07.2 相同。每个 16 KiB USB 块带 16 字节头和 64 位样点时间；外部 / 内部 PPS 对时、定时 RX、定时 TX；多板同步（REF_OUT 菊花链共享 10 MHz、TRIG / AD9361_SYNC、AD9361 MCS、公共时间装载，或公共 10 MHz + PPS）。同步 IP `OC_SYNC_AXI` 由 omnicored 经 `/dev/mem` 访问，用法见 [固件文档](https://github.com/Liren66/OmniCore-SDR-Firmware/blob/main/docs/multi-board-sync.md)。
+- **以太网 libiio 8-bit IQ 模式与 `47 MHz – 6.2 GHz` 本振拓展（1.6.0）**：同步固件 v2026.12.29（`bit-9f77092d32c6`），在 `cf-ad9361-lpc` 与 `cf-ad9361-dds-core-lpc` 新增粘性 sysfs 属性 `iq_mode`（`16bit` / `8bit`，`iq_mode_available`）与 `0x05`（`voltage0 + voltage2`）扫描掩码，由 FPGA 双门控（`iq8_en && en_i && !en_q`）保护 16-bit 客户端不受影响，RX 采用对称奇偶舍入 `round12to8`，千兆网口连续零断档采样率达 **1R 50.0 MSPS / 2R 25.0 MSPS**；同时将全部 4 项 RFPLL 修复与 **`47 MHz – 6.2 GHz`** 内部本振范围移植至 Linux 内核 `ad9361` 驱动。
 - **全模式 8-bit USB IQ 与 122.88 MSPS 1R1T 超频（1.5.0）**：同步固件 v2026.12.25（`CH32H417_IP` 1.3 `0x01030003` + `SDK_CMD_1.4_20261225_OC122_IQ8ALL`），单通道 FIFO 深化至 `4096×96`，全面支持 `1R/1T/2R/2T/1T1R/2R1T/2T1R/2T2R` 全模式 8-bit USB IQ（`iq8_all_modes=1`）及 AD9361 单通道 `1R1T` 122.88 MSPS LVDS DDR 超频（`overclock_122m=1`），配合 [OmniCore Host 1.1.0](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.1.0) 使用。
 - **8-bit RX `IQ8` 对称奇偶舍入（1.4.2）**：同步固件 v2026.12.07（`CH32H417_IP` 1.3 `0x01030002` rev16），将 8-bit 接收 12→8 压缩由直接截断 `[11:4]` 改为饱和奇偶舍入（`round12to8`），消除约 `-45 dBFS`（`+30 dB`）的虚假 0 Hz 直流尖峰；配合 OmniCore Host 1.0.3 可实现 8-bit 全双工收发零直流偏置。
 - **UHSIF `IDELAYE2` 校准与逐位自动训练（1.4.1）**：同步固件 v2026.12.03.1（`CH32H417_IP` 1.3 `0x01030002`），全 38 路 CH32H417 UHSIF 输入接入 200 MHz `IDELAYCTRL` 校准 `IDELAYE2`（消除 `ZHOLD_DELAY`），支持运行时全局及逐位 `IDELAYE2` 自动训练与硬件 RX PRBS-32 校验（`uhsif_train=1`，默认保持抽头 `24`）；`omnicored` 在训练期间阻止 `libiio` 抢占。
@@ -84,6 +85,8 @@
 | libiio RX 吞吐（以太网，1.4.3） | `iio_throughput` 32M 样点：单路 85.6–90.5 MB/s、双路 96.8–100.4 MB/s；1 GiB 连续采集最高 **105.1 MB/s** |
 | **libiio 单路 RX 连续采样率（1.4.3）** | **27.0 MSPS 稳定**（1 GiB / 256 块连续 0 断档，实测 105.1 MB/s）；28.0 MSPS 出现 184 次断档（吞吐封顶 105.7 MB/s） |
 | **libiio 双路 RX 连续采样率（1.4.3）** | **13.5 MSPS 稳定**（1 GiB / 128 块连续 0 断档，实测 104.3 MB/s）；14.0 MSPS 出现 50 次断档（105.2 MB/s） |
+| **libiio 单路 RX 8-bit 连续采样率（1.6.0）** | **50.0 MSPS 稳定**（134.2 MB，0 误码 / 0 断档）；52.0 MSPS 出现 10 次断档 |
+| **libiio 双路 RX 8-bit 连续采样率（1.6.0）** | **25.0 MSPS 稳定**（134.2 MB，0 误码 / 0 断档）；26.0 MSPS 出现 2 次断档 |
 | libiio 接管 / OCH 抢回 | 约 2.3 s / 1.4 s（1.2.0：2.0 s / 1.4–2.1 s） |
 | 重启到可用 | OCH 16.4 s，ping 32.4 s，SSH 33.1 s，libiio 39.1 s |
 
@@ -91,7 +94,7 @@
 
 ![单路采样率](docs/images/samplerate.svg)
 
-> libiio 的样点在 IIO DMA 里每个 I/Q 分量占 16 bit（单路复样点 4 字节、双路 8 字节），千兆以太网有效负载上限约 108 MB/s（864 Mbps），因此单路连续无丢样上限约 **27 MSPS**、双路约 **13.5 MSPS**（SDR++ 等实时解调软件因缓冲区较小建议日常使用 20–25 MSPS）。需要满速率（61.44 MSPS、2×2）时请走 USB3。
+> libiio 默认 16-bit 模式下每个 I/Q 分量占 16 bit（单路复样点 4 字节、双路 8 字节），千兆以太网有效负载上限约 108 MB/s（864 Mbps），单路连续无丢样上限约 **27 MSPS**、双路约 **13.5 MSPS**（SDR++ 等实时解调软件因缓冲区较小建议日常使用 20–25 MSPS）；开启 `iq_mode=8bit` 后样点带宽减半（单路 2 字节、双路 4 字节），实测连续零断档上限提升至单路 **50.0 MSPS**、双路 **25.0 MSPS**。需要满速率（61.44 MSPS、2×2）时请走 USB3。
 > 吞吐与 PC 端网卡及 libiio 版本有关（1.4.3 数据为 Windows 11 + 千兆网卡 + libiio 0.26 实测；1.2.0 基线为 Windows 11 + Intel I219 + libiio 0.24）。
 
 ![CPU 负载](docs/images/cpu-load.svg)
@@ -102,11 +105,11 @@
 
 ### 1. 刷卡
 
-现成镜像在 [Releases](../../releases) 里：`omnicore-sdr-1.5.1-sd.img.xz`（约 78 MB，解压后 866 MiB，首次启动自动扩展到整卡），≥ 2 GB 的 SD 卡即可。
+现成镜像在 [Releases](../../releases) 里：`omnicore-sdr-1.6.0-sd.img.xz`（约 78 MB，解压后 866 MiB，首次启动自动扩展到整卡），≥ 2 GB 的 SD 卡即可。
 
 ```bash
-sha256sum -c omnicore-sdr-1.5.1-sd.img.xz.sha256
-xz -dc omnicore-sdr-1.5.1-sd.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress
+sha256sum -c omnicore-sdr-1.6.0-sd.img.xz.sha256
+xz -dc omnicore-sdr-1.6.0-sd.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress
 ```
 
 Windows 用 balenaEtcher 或 Rufus 直接选 `.img.xz` 写入即可，不用先解压。自己编译的镜像在 `out/omnicore-sdr-sd.img`。
@@ -164,6 +167,15 @@ iio_info -u ip:192.168.2.1
 iio_attr -u ip:192.168.2.1 -c ad9361-phy RX_LO frequency 2400000000
 iio_attr -u ip:192.168.2.1 -i -c ad9361-phy voltage0 sampling_frequency 20000000
 iio_readdev -u ip:192.168.2.1 -b 1048576 -s 20000000 cf-ad9361-lpc voltage0 voltage1 > rx.bin
+```
+
+**8-bit IQ 模式（1.6.0+）**：在 RX/TX 上设置 `iq_mode` 为 `8bit` 并只启用 I 通道名（1R 用 `voltage0`，2R 用 `voltage0 voltage2`），数据以交错有符号 `int8 [I, Q]` 打包传输：
+
+```bash
+iio_attr -u ip:192.168.2.1 -d cf-ad9361-lpc iq_mode 8bit
+iio_readdev -u ip:192.168.2.1 -b 1048576 -s 50000000 cf-ad9361-lpc voltage0 > rx_1r_i8.bin
+iio_readdev -u ip:192.168.2.1 -b 1048576 -s 25000000 cf-ad9361-lpc voltage0 voltage2 > rx_2r_i8.bin
+iio_attr -u ip:192.168.2.1 -d cf-ad9361-dds-core-lpc iq_mode 8bit   # TX 端同理
 ```
 
 GNU Radio / pyadi-iio / IIO Oscilloscope 的 URI 都填 `ip:192.168.2.1`。
@@ -256,6 +268,9 @@ cd omnicore-linux
 | USB 推流时连 libiio | 拒绝，错误码 16（EBUSY），推流不受影响 |
 | libiio 吞吐（1.4.3） | 单路 RX（2 通道）85.6–90.5 MB/s（1 GiB 连续 **105.1 MB/s**）；双路 RX（4 通道）96.8–100.4 MB/s（1 GiB 连续 **104.3 MB/s**） |
 | libiio 连续零断档采样率（1.4.3，1 GiB） | 单路 RX **27.0 MSPS**（0 断档，28.0 MSPS 断档 184 次）；双路 RX **13.5 MSPS**（0 断档，14.0 MSPS 断档 50 次） |
+| libiio 8-bit 连续零断档采样率（1.6.0，134.2 MB） | 单路 RX **50.0 MSPS**（0 误码 / 0 断档，52.0 MSPS 断档 10 次）；双路 RX **25.0 MSPS**（0 误码 / 0 断档，26.0 MSPS 断档 2 次） |
+| libiio 8-bit 数字回环与单音 FFT（1.6.0） | `TX16→RX8` / `TX8→RX8` 0 误码；单音 FFT 峰值精确、DC `-156.5 / -168.6 dBc` |
+| libiio 内部 LO 拓展（1.6.0） | `47 MHz – 6200 MHz` 全频段 `\|err\| ≤ 2 Hz`、`VCO_LOCK=1`、`CP_OVRG=0`；越界频点（`46 / 6201 MHz`）拒绝并保留原频点 |
 | libiio 自动发现（1.4.3） | `iio_info -s` 输出 `192.168.2.1 (OmniCore SDR), serial=<sn> [ip:omnicore-sdr.local]`，SDR++ 自动识别 |
 | 数据完整性（TX→RX 数字回环计数器，逐样点） | 0 错误 |
 | IIO TX 双音回环 | 通过 |
@@ -284,7 +299,7 @@ build.sh                   主机入口（docker build + run）
 VERSION / FIRMWARE_LOCK    本仓库版本 / 已验证的固件提交
 docker/Dockerfile          构建环境（Debian bookworm + arm 交叉工具链 + debootstrap/qemu）
 scripts/                   build-all.sh / rootfs.sh / build-iiod.sh / image.sh / version-files.sh
-patches/linux/             内核补丁：IIO DMA 块零拷贝
+patches/linux/             内核补丁：IIO DMA 块零拷贝、axi-ad9361 8-bit IQ 模式、AD9361 47 MHz–6.2 GHz 本振拓展
 patches/iiod/              iiod 补丁：零拷贝发送、按连接运行、占用检查
 dts/                       Linux 设备树；dts/u-boot/ U-Boot 设备树
 configs/                   kernel.fragment / uboot.fragment / boot.cmd
@@ -309,6 +324,8 @@ docs/                      测试结果、图片（docs/images/make_figures.py �
 
 | 版本 | 内容 |
 |---|---|
+| 1.6.0 | 跟进固件 v2026.12.29（`a9270f4`，`bit-9f77092d32c6`）：以太网 `libiio` 新增硬件双门控 **8-bit IQ 模式**（`iq_mode` sysfs，千兆网口连续 **1R 50.0 MSPS / 2R 25.0 MSPS**）；移植 `v2026.12.26` 全部 4 项 RFPLL 修复，Linux 内核 `ad9361` 内部本振范围拓展至 **`47 MHz – 6.2 GHz`** |
+| 1.5.2 | 跟进固件 v2026.12.26（`de619bf`，位流不变）：`omnicored` USB 3.0 模式拓展 AD9361 内部 LO 至 `47 MHz – 6.2 GHz`（含 RFPLL 修复），推荐配合 OCH 1.1.2 |
 | 1.5.1 | 跟进固件 v2026.12.25.1（`74324ab`，位流不变）：修复 `122.88 MSPS` 超频下 `rx/tx_rf_bandwidth=`、`TX_QUAD_CAL` 与 `digital_self_test!` 期间宽带模拟 BBF / TIA / TX 二级滤波器与 `0x3F6=0x03` 保持，推荐配合 OCH 1.1.1 |
 | 1.5.0 | 跟进固件 v2026.12.25（`4af2d43`，`CH32H417_IP` 1.3 `0x01030003` + `SDK_CMD_1.4_20261225_OC122_IQ8ALL`）：全模式 8-bit USB IQ（`iq8_all_modes=1`，单通道 FIFO 深化至 `4096×96`）与 AD9361 122.88 MSPS `1R1T` LVDS DDR 超频（`overclock_122m=1`），需配合 OCH 1.1.0+ |
 | 1.4.3 | 新增 `/etc/libiio.ini` 上下文属性（`hw_model = OmniCore SDR`、`fw_version = v1.4.3` 及首次启动生成的每卡唯一 `hw_serial`），使 `iio_info -s` 输出 `<ip> (OmniCore SDR), serial=<sn>`，完善 SDR++ 等上位机自动发现识别 |

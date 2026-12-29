@@ -7,6 +7,35 @@
 - 网线直连，板子地址 192.168.2.1。
 - 测试脚本见 [tests/](../tests/)。
 
+## 1.6.0 实板 libiio 8-bit IQ 模式与 47 MHz – 6.2 GHz 本振实测（2026-12-29）
+
+固件 v2026.12.29（`a9270f4`），bitstream sha256 `9f77092d32c6…`（`bit-9f77092d32c6`），内核 `6.1.70-OmniCore-SDR`。PC：Windows 11，千兆网线直连 `192.168.2.1`，USB 3.0（`OMNICORE1972907D`）。
+
+- **sysfs 与双门控安全**：
+  - `cf-ad9361-lpc` 与 `cf-ad9361-dds-core-lpc` 均暴露 `iq_mode`（`16bit` / `8bit`）与 `iq_mode_available`（`16bit 8bit`）；非法值 `12bit` 被干净拒绝。
+  - `iq_mode` 设为粘性属性，在连续多次 `iio_readdev` / TX 会话之间保持不变。
+  - 开启 `iq_mode=8bit` 同时使用双通道 `voltage0 + voltage1` 采集时，FPGA 双门控（`iq8_en && en_i && !en_q`）确保 16-bit 数据路径完全不受影响：`err_I=0, err_Q=0`。
+- **8-bit 数字回环（逐比特校验）**：
+  - `TX16 → RX8`（`round12to8` 奇偶舍入）：1R `4/4 块，0 字节错误`；2R `4/4 块，0 字节错误`。
+  - `TX8 → RX8`（有符号 int8 计数器）：1T1R `0 步进错误，0 断档`；2T2R `0 步进错误，0 断档`。
+  - `TX8 → RX8`（复单音 FFT）：RX1 峰值 bin `128/128`（DC `-156.5 dBc`）；RX2 峰值 bin `256/256`（DC `-168.6 dBc`）。
+- **千兆网口 8-bit 连续零断档采样率（每项 134.2 MB，AD9361 数字回环）**：
+
+| 采样率 | 模式（通道） | 字节/样点 | 采集量 | 步进错误 | 断档（`gaps`） |
+|---|---|---:|---:|---:|---:|
+| **50.0 MSPS** | 1R 8-bit（`voltage0`） | 2 B | 134.2 MB | **0** | **0** |
+| 52.0 MSPS | 1R 8-bit（`voltage0`） | 2 B | 134.2 MB | 0 | **10** |
+| **25.0 MSPS** | 2R 8-bit（`voltage0+voltage2`） | 4 B | 134.2 MB | **0** | **0** |
+| 26.0 MSPS | 2R 8-bit（`voltage0+voltage2`） | 4 B | 134.2 MB | 0 | **2** |
+
+- **Linux 内核 `ad9361` 内部本振范围拓展（`47 MHz – 6200 MHz`）**：
+  - 在 `RX_LO` 与 `TX_LO` 上遍历 `47, 50, 70, 100, 1000, 2400, 5800, 6000, 6100, 6200 MHz`，全部满足 **`|err| ≤ 2 Hz`**、**`VCO_LOCK=1`**、**`CP_OVRG=0`**。
+  - 越界频点 `46 MHz` 与 `6201 MHz` 均被拒绝并保持原锁定频点不变。
+- **回归验证**：
+  - 16-bit libiio `iio_integrity.ps1`（`13.5 MSPS 4ch`）：`0 错误，0 断档`。
+  - 16-bit libiio `iio_tx_loopback.ps1`：RX1 `+316.5 dB` / RX2 `+316.3 dB`，PASS。
+  - USB 3.0 `och info`、`och selftest`（`rx_prbs pass`, `tx_loopback pass`）、`och bench`（`2T2R 30.72M 12-bit 5s`，合计 `368.64 MB/s`）：RX/TX 均 **0 故障**。
+
 ## 1.4.3 实板 libiio 发现、吞吐与连续采样率复测（2026-12-08）
 
 固件 v2026.12.07（`9468bff`，`CH32H417_IP` 1.3 `0x01030002` rev16），bitstream sha256 `c1f4e53a047e…`（`bit-c1f4e53a047e`）。PC：Windows 11，libiio 0.26，OCH 1.0.3，千兆网线直连 `192.168.2.1`。

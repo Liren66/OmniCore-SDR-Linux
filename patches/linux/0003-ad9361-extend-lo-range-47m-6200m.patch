@@ -1,0 +1,125 @@
+diff --git a/drivers/iio/adc/ad9361.c b/drivers/iio/adc/ad9361.c
+index a752a6453..476b507c6 100644
+--- a/drivers/iio/adc/ad9361.c
++++ b/drivers/iio/adc/ad9361.c
+@@ -591,7 +591,7 @@ static struct gain_table_info ad9361_adi_gt_info[] = {
+ 	.tab = (u8 (*)[3]) full_gain_table[TBL_1300_4000_MHZ],
+ },{
+ 	.start = 4000000000ULL,
+-	.end = 6000000000ULL,
++	.end = MAX_CARRIER_FREQ_HZ,
+ 	.max_index = SIZE_FULL_TABLE,
+ 	.abs_gain_tbl = (s8 *) &full_gain_table_abs_gain[TBL_4000_6000_MHZ],
+ 	.tab = (u8 (*)[3]) full_gain_table[TBL_4000_6000_MHZ],
+@@ -611,7 +611,7 @@ static struct gain_table_info ad9361_adi_gt_info[] = {
+ 	.tab = (u8 (*)[3]) split_gain_table[TBL_1300_4000_MHZ],
+ },{
+ 	.start = 4000000000ULL,
+-	.end = 6000000000ULL,
++	.end = MAX_CARRIER_FREQ_HZ,
+ 	.max_index = SIZE_SPLIT_TABLE,
+ 	.split_table = 1,
+ 	.abs_gain_tbl = (s8 *) &split_gain_table_abs_gain[TBL_4000_6000_MHZ],
+@@ -1107,7 +1107,8 @@ static int ad9361_bist_tone(struct ad9361_rf_phy *phy,
+ static int ad9361_check_cal_done(struct ad9361_rf_phy *phy, u32 reg,
+ 				 u32 mask, u32 done_state)
+ {
+-	u32 timeout = 5000; /* RFDC_CAL can take long */
++	u32 timeout = (reg == REG_RX_CP_OVERRANGE_VCO_LOCK ||
++		       reg == REG_TX_CP_OVERRANGE_VCO_LOCK) ? 1200 : 5000;
+ 	u32 state;
+ 
+ 	do {
+@@ -1473,6 +1474,8 @@ static int ad9361_rfpll_vco_init(struct ad9361_rf_phy *phy,
+ 
+ 	while (i < SYNTH_LUT_SIZE && tab[i].VCO_MHz > vco_freq)
+ 		i++;
++	if (i >= SYNTH_LUT_SIZE)
++		i = SYNTH_LUT_SIZE - 1;
+ 
+ 	dev_dbg(&phy->spi->dev, "%s : freq %d MHz : index %d",
+ 		__func__, tab[i].VCO_MHz, i);
+@@ -6222,9 +6225,10 @@ static int ad9361_calc_rfpll_divder(struct ad9361_rf_phy *phy,
+ 	if (ret)
+ 		return ret;
+ 
+-	div = -1;
++	div = 0;
++	freq <<= 1; /* Mandatory minimum /2 quadrature divider: vco_div = 0 -> f_VCO = 2 * f_LO */
+ 
+-	while (freq <= MIN_VCO_FREQ_HZ) {
++	while (freq <= MIN_VCO_FREQ_HZ && div < 6) {
+ 		freq <<= 1;
+ 		div++;
+ 	}
+@@ -6316,7 +6320,11 @@ static int ad9361_rfpll_set_rate(struct clk_hw *hw, unsigned long rate,
+ 	u64 vco;
+ 	u8 buf[5];
+ 	u32 reg, div_mask, lock_reg, fract, integer;
++	unsigned long prev_rate;
++	u8 prev_div;
++	bool is_tx;
+ 	int vco_div, ret, fixup_other;
++	static bool restoring;
+ 
+ 	dev_dbg(&clk_priv->spi->dev, "%s: %s Rate %lu Hz Parent Rate %lu Hz",
+ 		__func__, clk_priv->source == TX_RFPLL_INT ? "TX" : "RX",
+@@ -6331,6 +6339,9 @@ static int ad9361_rfpll_set_rate(struct clk_hw *hw, unsigned long rate,
+ 
+ 	switch (clk_priv->source) {
+ 	case RX_RFPLL_INT:
++		is_tx = false;
++		prev_div = st->cached_rx_rfpll_div;
++		prev_rate = st->current_rx_lo_freq;
+ 		reg = REG_RX_FRACT_BYTE_2;
+ 		lock_reg = REG_RX_CP_OVERRANGE_VCO_LOCK;
+ 		div_mask = RX_VCO_DIVIDER(~0);
+@@ -6338,6 +6349,9 @@ static int ad9361_rfpll_set_rate(struct clk_hw *hw, unsigned long rate,
+ 		st->current_rx_lo_freq = rate;
+ 		break;
+ 	case TX_RFPLL_INT:
++		is_tx = true;
++		prev_div = st->cached_tx_rfpll_div;
++		prev_rate = st->current_tx_lo_freq;
+ 		reg = REG_TX_FRACT_BYTE_2;
+ 		lock_reg = REG_TX_CP_OVERRANGE_VCO_LOCK;
+ 		div_mask = TX_VCO_DIVIDER(~0);
+@@ -6412,6 +6426,21 @@ static int ad9361_rfpll_set_rate(struct clk_hw *hw, unsigned long rate,
+ 
+ 	} while (fixup_other);
+ 
++	if (ret < 0) {
++		if (is_tx) {
++			st->cached_tx_rfpll_div = prev_div;
++			st->current_tx_lo_freq = prev_rate;
++		} else {
++			st->cached_rx_rfpll_div = prev_div;
++			st->current_rx_lo_freq = prev_rate;
++		}
++		if (!restoring && prev_rate != 0 && prev_rate != rate) {
++			restoring = true;
++			ad9361_rfpll_set_rate(hw, prev_rate, parent_rate);
++			restoring = false;
++		}
++	}
++
+ 	if (phy->pdata->tdd_skip_vco_cal)
+ 		ad9361_trx_vco_cal_control(phy, clk_priv->source == TX_RFPLL_INT,
+ 					   false);
+diff --git a/drivers/iio/adc/ad9361_regs.h b/drivers/iio/adc/ad9361_regs.h
+index 6c010985e..fef2a2bb2 100644
+--- a/drivers/iio/adc/ad9361_regs.h
++++ b/drivers/iio/adc/ad9361_regs.h
+@@ -2816,9 +2816,9 @@
+ #define MIN_SYNTH_FREF			9999000UL /* 10 MHz - 100ppm */
+ #define MIN_VCO_FREQ_HZ			6000000000ULL
+ 
+-#define MAX_CARRIER_FREQ_HZ		6000000000ULL
+-#define MIN_RX_CARRIER_FREQ_HZ		70000000ULL
+-#define MIN_TX_CARRIER_FREQ_HZ		46875001ULL
++#define MAX_CARRIER_FREQ_HZ		6200000000ULL
++#define MIN_RX_CARRIER_FREQ_HZ		47000000ULL
++#define MIN_TX_CARRIER_FREQ_HZ		47000000ULL
+ 
+ #define AD9363A_MAX_CARRIER_FREQ_HZ	3800000000ULL
+ #define AD9363A_MIN_CARRIER_FREQ_HZ	325000000ULL
