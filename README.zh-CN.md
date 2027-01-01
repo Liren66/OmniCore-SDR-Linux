@@ -1,9 +1,11 @@
 # OmniCore SDR Linux
 
+[English](README.md) · **简体中文**
+
 **OmniCore SDR（Zynq-7020 + AD9361 + CH32H417 USB3）的 Linux 系统**：把原来的裸机 SDK 命令固件原样搬到 Linux 用户态运行，USB3/OCH 的使用方式与裸机完全一致，同时多出一条以太网 libiio 通路，可以直接接 SDR++、IIO Oscilloscope、GNU Radio、pyadi-iio、MATLAB 等生态工具。
 
 - 当前版本 **1.6.0**（2026-12-29），对应固件 [OmniCore-SDR-Firmware v2026.12.29](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.29)（`a9270f4`，`bit-9f77092d32c6`，`SDK_CMD_1.4_20261225_OC122_IQ8ALL`；FPGA `CH32H417_IP` 1.3 `0x01030003` + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1 + `axi_ad9361` 硬件双门控 IQ8），bitstream 与裸机固件相同；**以太网 `libiio` 新增 8-bit IQ 模式**（`iq_mode` sysfs `16bit`/`8bit`，千兆网口连续零断档采样率达 **1R 50.0 MSPS / 2R 25.0 MSPS**），并将 Linux 内核 `ad9361` 驱动的**内部本振范围拓展至 `47 MHz – 6.2 GHz`**（与 USB 3.0 `omnicored` 模式一致，移植 `v2026.12.26` 全部 4 项 RFPLL 修复）。
-- **USB 传输为成帧格式，需要 OmniCore Host 0.6.0 及以上；多板同步 `och sync` 需要 0.7.0；硬件跳频功能需要 0.9.0+；UHSIF 自动训练 `och uhsif-train` 需要 1.0.1+；8-bit 零直流偏置收发推荐 1.0.3+；全模式 8-bit USB IQ 与 122.88 MSPS 1R1T 超频需要 1.1.0+（`1.1.1+` 修复超频宽带 BBF 顺序；`47 MHz – 6.2 GHz` 内部 LO 需 [OmniCore Host 1.1.2](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.1.2)）。** 镜像内置 `iperf3` 便于千兆网口吞吐测试；旧版 OCH（0.5.x 及以前）请继续使用 1.2.2 镜像。
+- **USB 传输为成帧格式，需要 OmniCore Host 0.6.0 及以上；多板同步 `och sync` 需要 0.7.0；硬件跳频功能需要 0.9.0+；UHSIF 自动训练 `och uhsif-train` 需要 1.0.1+；8-bit 零直流偏置收发推荐 1.0.3+；全模式 8-bit USB IQ 与 122.88 MSPS 1R1T 超频需要 1.1.0+（`1.1.1+` 修复超频宽带 BBF 顺序；`47 MHz – 6.2 GHz` 内部 LO 需 `1.1.2+`；常规采样率自动抽取/插值 FIR 推荐 [OmniCore Host 1.1.3](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.1.3)）。** 镜像内置 `iperf3` 便于千兆网口吞吐测试；旧版 OCH（0.5.x 及以前）请继续使用 1.2.2 镜像。
 - 一条命令（Docker）编出整卡镜像：U-Boot 2024.01 + ADI Linux 2023_R2（6.1）+ Debian 12 armhf。
 - 1.3.0 已完成实板刷卡验证（USB3、硬件时间戳、多板同步单板回环、libiio 全部通过），测试结果见下文和 [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md)。
 
@@ -21,8 +23,9 @@
 - [测试结果](#测试结果)
 - [注意事项](#注意事项)
 - [目录结构](#目录结构)
-- [版本历史](#版本历史)
+- [致谢](#致谢)
 - [许可证](#许可证)
+- [版本历史](#版本历史)
 
 ## 主要功能
 
@@ -154,7 +157,7 @@ Windows 用 balenaEtcher 或 Rufus 直接选 `.img.xz` 写入即可，不用先�
 och info
 och selftest
 och bench --rx --tx --channels 1,2 --sample-rate 30.72M --seconds 10
-och get system.info          # firmware=SDK_CMD_1.2_20261107_SYNC、fpga=CH32H417_IP_0x01030001、console_rx=irq
+och get system.info          # firmware=SDK_CMD_1.4_20261225_OC122_IQ8ALL、fpga=CH32H417_IP_0x01030003、console_rx=irq
 och sync --devices M,S1      # 多板同步（OCH 0.7.0），单板可用 och sync --loopback --no-mcs 自测
 ```
 
@@ -308,6 +311,11 @@ rootfs-overlay/            systemd 单元、dhcpcd、avahi、omnicored.conf、�
 tests/                     板上测试脚本（PowerShell + Python，在 Windows PC 上运行）
 docs/                      测试结果、图片（docs/images/make_figures.py 生成）
 ```
+
+## 致谢
+
+- 特别感谢 Evariste Courtois（F5OEO）的开源项目 **[Tezuka (`F5OEO/tezuka_fw`)](https://github.com/F5OEO/tezuka_fw)**，率先在 Zynq/AD936x 平台上探索并验证了基于 `libiio` / 千兆以太网的 8-bit 复数 IQ（`CS8`）高速传输思路，为 OmniCore SDR Linux 的 8-bit IQ 模式（`iq_mode=8bit`）提供了重要启发。
+- 感谢上游开源项目：[Analog Devices Linux (`analogdevicesinc/linux`)](https://github.com/analogdevicesinc/linux)、[`libiio`](https://github.com/analogdevicesinc/libiio)、[U-Boot](https://github.com/u-boot/u-boot) 与 [Debian](https://www.debian.org/)。
 
 ## 许可证
 
